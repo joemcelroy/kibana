@@ -129,7 +129,7 @@ steps:
           prompt: |
             You map the entity and relationship types of a knowledge base onto the columns of one data source.
 
-            The SOURCE is the result of an ES|QL query. Its PROFILE lists each column with its type and, where known, its ECS description, how many rows have a value (non_empty), how many distinct values it holds (distinct), whether almost every row has its own value (unique), and some of its values.
+            The SOURCE is the result of an ES|QL query. Its PROFILE lists each column with its type, how many rows have a value (non_empty), how many distinct values it holds (distinct), whether almost every row has its own value (unique), and some of its values.
 
             For each ENTITY TYPE the source holds records of, return:
             - type: the entity type, exactly as listed.

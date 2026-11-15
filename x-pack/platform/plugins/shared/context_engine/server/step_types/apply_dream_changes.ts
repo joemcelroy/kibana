@@ -6,8 +6,8 @@
  */
 
 import { createServerStepDefinition } from '@kbn/workflows-extensions/server';
-import { isSourceTypeItem } from '../../common/source_dreaming';
 import { ExecutionError } from '@kbn/workflows/server';
+import { isSourceTypeItem } from '../../common/source_dreaming';
 import {
   applyDreamChangesStepCommonDefinition,
   dreamChangeSetSchema,

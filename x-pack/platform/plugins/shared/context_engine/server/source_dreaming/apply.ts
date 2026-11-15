@@ -150,7 +150,9 @@ const planRelationship = (
     build: (current) => ({
       type: RELATIONSHIP_KI_TYPE,
       title: current?.title ?? title,
-      description: `Each ${binding.from} row's ${binding.from_field} and ${binding.to_field} link a ${binding.from} to the ${binding.to} it ${spaced(binding.type)}.`,
+      description: `Each ${binding.from} row's ${binding.from_field} and ${
+        binding.to_field
+      } link a ${binding.from} to the ${binding.to} it ${spaced(binding.type)}.`,
       content: renderContent(
         `${title}.\nJoin: ${binding.from_field} (${binding.from}) to ${binding.to_field} (${
           binding.to

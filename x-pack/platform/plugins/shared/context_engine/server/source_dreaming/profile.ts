@@ -5,7 +5,6 @@
  * 2.0.
  */
 
-import { EcsFlat } from '@elastic/ecs';
 import type { ElasticsearchClient } from '@kbn/core/server';
 import type { FieldValue } from '@elastic/elasticsearch/lib/api/types';
 import { getIndexPatternFromESQLQuery } from '@kbn/esql-utils';
@@ -17,10 +16,7 @@ import {
   SOURCE_TOP_VALUES,
   SOURCE_UNIQUE_RATIO,
 } from '../../common/source_dreaming';
-import type {
-  SourceColumnProfile,
-  SourceProfile,
-} from '../../common/step_types/source_dreaming';
+import type { SourceColumnProfile, SourceProfile } from '../../common/step_types/source_dreaming';
 import { shortHash } from '../dreaming/ids';
 
 /**
@@ -95,9 +91,6 @@ const shortEnough = (value: ProfileValue): boolean =>
 
 const flatten = (value: FieldValue | FieldValue[] | undefined): ProfileValue[] =>
   (Array.isArray(value) ? value : [value]).filter(isProfileValue);
-
-const ecsDescriptionOf = (name: string): string | undefined =>
-  (EcsFlat as Record<string, { short?: string } | undefined>)[name]?.short;
 
 /** The most common values of a column in the sampled rows, most common first. */
 export const topValuesOf = (rows: ReadonlyArray<FieldValue[]>, column: number): ProfileValue[] => {
@@ -209,13 +202,7 @@ export const profileSource = async ({
     if (nonEmpty === 0) {
       return [];
     }
-    const description = ecsDescriptionOf(name);
-    const base: SourceColumnProfile = {
-      name,
-      type,
-      ...(description !== undefined && { description }),
-      non_empty: nonEmpty,
-    };
+    const base: SourceColumnProfile = { name, type, non_empty: nonEmpty };
     if (!isKeyType(type)) {
       return [{ ...base, top_values: topValuesOf(sample.values, index) }];
     }
@@ -228,9 +215,7 @@ export const profileSource = async ({
         ...base,
         distinct,
         unique: distinct / nonEmpty >= SOURCE_UNIQUE_RATIO,
-        ...(values !== undefined
-          ? { values }
-          : { top_values: topValuesOf(sample.values, index) }),
+        ...(values !== undefined ? { values } : { top_values: topValuesOf(sample.values, index) }),
       },
     ];
   });

@@ -65,8 +65,7 @@ const citesOthers = (ki: DreamedKi, sourceId: string): boolean =>
     ({ uri, relation }) => relation === 'derived_from' && uri !== sourceUri(sourceId)
   );
 
-const isNotFound = (error: unknown): boolean =>
-  isResponseError(error) && error.statusCode === 404;
+const isNotFound = (error: unknown): boolean => isResponseError(error) && error.statusCode === 404;
 
 /** The items, not deleted, that cite a source. */
 export const findSourceKis = async ({

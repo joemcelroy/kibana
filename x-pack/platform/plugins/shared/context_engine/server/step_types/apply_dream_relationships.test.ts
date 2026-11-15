@@ -141,6 +141,37 @@ describe('getApplyDreamRelationshipsStepDefinition', () => {
     );
   });
 
+  it("does not link a source's type-level item", async () => {
+    const typeLevelCity = {
+      ...montreal,
+      attributes: { 'source.binding': 'type', 'source.id': '0123456789abcdef' },
+    };
+    const stored: Record<string, Record<string, unknown>> = {
+      [customer.id]: customer,
+      [montreal.id]: typeLevelCity,
+      [memory.id]: memory,
+    };
+    const context = createMockStepContext({
+      input: {
+        ai_index_id: 'support',
+        memories: [memory],
+        changes: { relationships: [{ ...livesIn, description: 'D' }] },
+      },
+      esClient: createEsClient(stored),
+    });
+
+    const { output } = await definition(aiIndexService()).handler(context);
+
+    expect(output?.created).toBe(0);
+    expect(output?.rejected).toEqual([
+      {
+        item: `relationship ${customer.id} lives_in ${montreal.id}`,
+        reason: `'${montreal.id}' is not an existing fact or entity`,
+      },
+    ]);
+    expect(stored[livesInId]).toBeUndefined();
+  });
+
   it('links stored items without memories: based on the memories their ends cite, with their permissions', async () => {
     const team = {
       kibana: { privileges: [{ space: 'default', name: ['ai_index:a/read'], count: 1 }] },

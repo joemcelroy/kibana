@@ -180,6 +180,35 @@ describe('getApplyDreamChangesStepDefinition', () => {
     );
   });
 
+  it("neither updates nor deletes a source's type-level item", async () => {
+    const typeLevel = {
+      ...existingCustomer,
+      attributes: { 'source.binding': 'type', 'source.id': '0123456789abcdef' },
+      references: [{ uri: 'source://0123456789abcdef', relation: 'derived_from' }],
+    };
+    const stored: Record<string, Record<string, unknown>> = { [typeLevel.id]: typeLevel };
+    const context = createMockStepContext({
+      input: {
+        ai_index_id: 'support',
+        memories: [{ id: 'mem-2', updated_at: '2026-11-02T18:40:12.000Z' }],
+        changes: {
+          entities: [changes.entities[0], { ref: typeLevel.id, delete: true }],
+          facts: [],
+        },
+      },
+      esClient: createEsClient(stored),
+    });
+
+    const { output } = await definition(aiIndexService()).handler(context);
+
+    expect(output).toMatchObject({ created: 0, updated: 0, deleted: 0 });
+    expect(output?.rejected.map(({ reason }) => reason)).toEqual([
+      'a new entity needs a type and a title',
+      'only an existing entity can be deleted',
+    ]);
+    expect(stored[typeLevel.id]).toBe(typeLevel);
+  });
+
   it('rejects an update to a KI with different permissions than its memories', async () => {
     const stored: Record<string, Record<string, unknown>> = {
       [existingCustomer.id]: existingCustomer,

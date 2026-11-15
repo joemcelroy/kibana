@@ -7,7 +7,10 @@
 
 import type { ElasticsearchClient } from '@kbn/core/server';
 import type { FieldValue } from '@elastic/elasticsearch/lib/api/types';
-import { MAX_ACCESS_PATTERN_ESQL_LENGTH, MAX_DREAMING_ACCESS_PATTERNS } from '../../common/dreaming';
+import {
+  MAX_ACCESS_PATTERN_ESQL_LENGTH,
+  MAX_DREAMING_ACCESS_PATTERNS,
+} from '../../common/dreaming';
 import {
   SOURCE_RELATIONSHIP_MIN_CONTAINMENT,
   SOURCE_RELATIONSHIP_MIN_VALUE_LENGTH,
@@ -383,7 +386,9 @@ export const validateSourceBindings = async (
     if (measured.containment < SOURCE_RELATIONSHIP_MIN_CONTAINMENT) {
       rejected.push({
         item,
-        reason: `only ${Math.round(measured.containment * 100)}% of sampled '${field}' values are '${keyField}' values`,
+        reason: `only ${Math.round(
+          measured.containment * 100
+        )}% of sampled '${field}' values are '${keyField}' values`,
       });
       continue;
     }
@@ -396,7 +401,11 @@ export const validateSourceBindings = async (
       drafts.push({
         label: `${to} a ${from} ${type}`,
         commands: [`WHERE ${escapeColumn(fromField)} == ?${paramName(from)}`, keep, 'LIMIT 20'],
-        example: [`WHERE ${escapeColumn(fromField)} == ${esqlLiteral(fromSample)}`, keep, 'LIMIT 20'],
+        example: [
+          `WHERE ${escapeColumn(fromField)} == ${esqlLiteral(fromSample)}`,
+          keep,
+          'LIMIT 20',
+        ],
         returns: `The ${to} keys a given ${from} ${type.replace(/_/g, ' ')}.`,
       });
     }

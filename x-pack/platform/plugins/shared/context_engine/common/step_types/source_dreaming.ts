@@ -70,7 +70,6 @@ export const sourceColumnProfileSchema = lazySchema(() =>
   z.object({
     name: fieldSchema,
     type: z.string().max(64).describe('The ES|QL type of the column'),
-    description: z.string().max(1024).optional().describe('The ECS description of the field'),
     non_empty: z.number().optional().describe('Rows with a value in this column'),
     distinct: z.number().optional().describe('Distinct values in this column'),
     unique: z

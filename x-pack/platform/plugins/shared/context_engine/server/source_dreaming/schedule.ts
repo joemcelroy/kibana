@@ -13,7 +13,11 @@ import type { PluginScopedManagedWorkflowsApi } from '@kbn/workflows/server/type
 import { dreamingTypesOf } from '../../common/dreaming';
 import type { AiIndexItem, AiIndexSource } from '../../common/http_api/ai_indices';
 import type { AiIndexService } from '../ai_indices/service';
-import { dreamingTemplateValuesFor, shouldDream, type DreamingWorkflowsApi } from '../dreaming/schedule';
+import {
+  dreamingTemplateValuesFor,
+  shouldDream,
+  type DreamingWorkflowsApi,
+} from '../dreaming/schedule';
 import { shortHash } from '../dreaming/ids';
 import { managedWorkflowIdSuffixFor } from '../utils/managed_workflow_suffix';
 import { removeSourceKis } from './kis';
@@ -152,7 +156,10 @@ export const createSourceDreamingScheduleService = ({
   };
 
   const automationFor = (aiIndexId: string, spaceId: string, sourceId: string) =>
-    ({ type: 'workflow', value: sourceDreamingWorkflowIdFor(aiIndexId, spaceId, sourceId) } as const);
+    ({
+      type: 'workflow',
+      value: sourceDreamingWorkflowIdFor(aiIndexId, spaceId, sourceId),
+    } as const);
 
   /** Uninstalls a source's workflow, detaches it, and removes the items it wrote. */
   const removeSource = async (

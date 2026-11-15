@@ -6,9 +6,9 @@
  */
 
 import { createServerStepDefinition } from '@kbn/workflows-extensions/server';
-import { isSourceTypeItem } from '../../common/source_dreaming';
 import { ExecutionError } from '@kbn/workflows/server';
 import type { ElasticsearchClient } from '@kbn/core/server';
+import { isSourceTypeItem } from '../../common/source_dreaming';
 import { RELATIONSHIP_KI_TYPE } from '../../common/dreaming';
 import {
   applyDreamRelationshipsStepCommonDefinition,

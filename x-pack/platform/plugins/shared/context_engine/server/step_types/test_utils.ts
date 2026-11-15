@@ -68,3 +68,11 @@ export const mockKiStepTelemetry = () => ({
     error: jest.fn(),
   } as unknown as Logger,
 });
+
+/** The output of a step handler run, failing the test when it returned none. */
+export const outputOf = <T>({ output }: { output?: T }): T => {
+  if (output === undefined) {
+    throw new Error('The step returned no output');
+  }
+  return output;
+};
