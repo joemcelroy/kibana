@@ -21,6 +21,9 @@ import { getApplyDreamChangesStepDefinition } from './apply_dream_changes';
 import { getApplyDreamRelationshipsStepDefinition } from './apply_dream_relationships';
 import { getDreamingStatusStepDefinition } from './get_dreaming_status';
 import { getReadTraceTranscriptsStepDefinition } from './read_trace_transcripts';
+import { getProfileSourceStepDefinition } from './profile_source';
+import { getValidateSourceBindingsStepDefinition } from './validate_source_bindings';
+import { getApplySourceChangesStepDefinition } from './apply_source_changes';
 
 /** Registers the KI, feedback analysis and dreaming workflow steps. */
 export const registerStepDefinitions = ({
@@ -44,4 +47,7 @@ export const registerStepDefinitions = ({
   workflowsExtensions.registerStepDefinition(getReadTraceTranscriptsStepDefinition(dreaming));
   workflowsExtensions.registerStepDefinition(getApplyDreamChangesStepDefinition(deps));
   workflowsExtensions.registerStepDefinition(getApplyDreamRelationshipsStepDefinition(deps));
+  workflowsExtensions.registerStepDefinition(getProfileSourceStepDefinition(deps));
+  workflowsExtensions.registerStepDefinition(getValidateSourceBindingsStepDefinition(deps));
+  workflowsExtensions.registerStepDefinition(getApplySourceChangesStepDefinition(deps));
 };

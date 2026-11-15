@@ -54,6 +54,9 @@ describe('registerStepDefinitions', () => {
       'context-engine.readTraceTranscripts',
       'context-engine.applyDreamChanges',
       'context-engine.applyDreamRelationships',
+      'context-engine.profileSource',
+      'context-engine.validateSourceBindings',
+      'context-engine.applySourceChanges',
     ]);
   });
 });

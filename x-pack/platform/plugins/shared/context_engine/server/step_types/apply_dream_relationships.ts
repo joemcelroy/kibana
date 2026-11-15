@@ -6,6 +6,7 @@
  */
 
 import { createServerStepDefinition } from '@kbn/workflows-extensions/server';
+import { isSourceTypeItem } from '../../common/source_dreaming';
 import { ExecutionError } from '@kbn/workflows/server';
 import type { ElasticsearchClient } from '@kbn/core/server';
 import { RELATIONSHIP_KI_TYPE } from '../../common/dreaming';
@@ -160,14 +161,15 @@ export const getApplyDreamRelationshipsStepDefinition = ({
       const ends = new Map<string, DreamedKi>();
       for (const kiId of refs.ends) {
         const end = planned.get(kiId) ?? (await find(kiId));
-        if (end && kindOf(end) !== undefined) {
+        // A source's type-level items are not memory dreaming's to link.
+        if (end && kindOf(end) !== undefined && !isSourceTypeItem(end)) {
           ends.set(kiId, end);
         }
       }
       const existing = new Map<string, DreamedKi>();
       for (const kiId of refs.relationships) {
         const relationship = await find(kiId);
-        if (relationship?.type === RELATIONSHIP_KI_TYPE) {
+        if (relationship?.type === RELATIONSHIP_KI_TYPE && !isSourceTypeItem(relationship)) {
           existing.set(kiId, relationship);
         }
       }

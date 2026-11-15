@@ -43,6 +43,9 @@ import { createDreamingChangeHandler } from './dreaming/change_handler';
 import type { DreamingScheduleService, DreamingWorkflowsApi } from './dreaming/schedule';
 import { createDreamingScheduleService } from './dreaming/schedule';
 import { AiIndexChangeNotifier } from './ai_indices/changes';
+import { createSourceDreamingChangeHandler } from './source_dreaming/change_handler';
+import type { SourceDreamingScheduleService } from './source_dreaming/schedule';
+import { createSourceDreamingScheduleService } from './source_dreaming/schedule';
 import { AiIndexDataReadService } from './ai_indices/data_read_service';
 import { AiIndexService } from './ai_indices/service';
 import { AiIndexRegistry } from './ai_indices/registry';
@@ -83,6 +86,7 @@ export class ContextEnginePlugin
   private esClient?: ElasticsearchClient;
   private scheduleService?: FeedbackAnalysisScheduleService;
   private dreamingScheduleService?: DreamingScheduleService;
+  private sourceDreamingScheduleService?: SourceDreamingScheduleService;
   /** Captured at setup because the schedule service, built at start, enables workflows with it. */
   private workflowsManagement?: WorkflowEnablementApi;
   private isFeedbackLoopEnabled: () => Promise<boolean> = async () => false;
@@ -248,6 +252,16 @@ export class ContextEnginePlugin
           throw new Error('Dreaming schedule service not available — plugin has not started');
         }
         return this.dreamingScheduleService;
+      }, isDreamingAvailable)
+    );
+    this.aiIndexChanges.register(
+      createSourceDreamingChangeHandler(() => {
+        if (!this.sourceDreamingScheduleService) {
+          throw new Error(
+            'Source dreaming schedule service not available — plugin has not started'
+          );
+        }
+        return this.sourceDreamingScheduleService;
       }, isDreamingAvailable)
     );
 
@@ -467,6 +481,16 @@ export class ContextEnginePlugin
         startDeps.workflowsExtensions.initManagedWorkflowsClient(CONTEXT_ENGINE_WORKFLOW_OWNER),
       getWorkflowsManagement: () => this.workflowsManagementApiPromise,
       getAiIndexService: () => aiIndexService,
+    });
+
+    this.sourceDreamingScheduleService = createSourceDreamingScheduleService({
+      logger: this.logger,
+      getManagedWorkflowsClient: () =>
+        startDeps.workflowsExtensions.initManagedWorkflowsClient(CONTEXT_ENGINE_WORKFLOW_OWNER),
+      getWorkflowsManagement: () => this.workflowsManagementApiPromise,
+      getAiIndexService: () => aiIndexService,
+      getScopedEsClient: async (request) =>
+        coreStart.elasticsearch.client.asScoped(request).asCurrentUser,
     });
 
     const soClient = coreStart.savedObjects.createInternalRepository();

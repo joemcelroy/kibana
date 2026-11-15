@@ -156,6 +156,7 @@ const DREAMING_AUTOMATION_WORKFLOW_ID_PREFIXES: readonly string[] = [
   'system-context-engine-dreaming-',
   'system-context-engine-trace-dreaming-',
   'system-context-engine-relationships-',
+  'system-context-engine-source-dreaming-',
 ];
 
 /** Whether an automation is one of the workflows dreaming attaches to an AI index. */

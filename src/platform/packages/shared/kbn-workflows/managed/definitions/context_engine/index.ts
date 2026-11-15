@@ -12,6 +12,7 @@ import TRACE_DREAMING_YAML from './dreaming_traces.yaml';
 import TRACE_DREAMING_BATCH_YAML from './dreaming_traces_batch.yaml';
 import FEEDBACK_ANALYSIS_YAML from './feedback_analysis.yaml';
 import RELATIONSHIPS_YAML from './relationships.yaml';
+import SOURCE_DREAMING_ESQL_YAML from './source_dreaming_esql.yaml';
 import type { ManagedWorkflowDefinition, ManagedWorkflowTemplateValues } from '../../types';
 
 export const CONTEXT_ENGINE_FEEDBACK_ANALYSIS_WORKFLOW_ID =
@@ -89,7 +90,7 @@ const renderJsonTemplate = (template: string, values: Record<string, unknown>): 
 export const CONTEXT_ENGINE_DREAMING_WORKFLOW = {
   id: CONTEXT_ENGINE_DREAMING_WORKFLOW_ID,
   pluginId: 'contextEngine',
-  version: 5,
+  version: 6,
   billable: false,
   yamlTemplate: (values) =>
     renderJsonTemplate(DREAMING_YAML, {
@@ -173,7 +174,7 @@ export type ContextEngineRelationshipsWorkflowTemplateValues =
 export const CONTEXT_ENGINE_RELATIONSHIPS_WORKFLOW = {
   id: CONTEXT_ENGINE_RELATIONSHIPS_WORKFLOW_ID,
   pluginId: 'contextEngine',
-  version: 1,
+  version: 2,
   billable: false,
   yamlTemplate: (values) =>
     renderJsonTemplate(RELATIONSHIPS_YAML, {
@@ -188,3 +189,40 @@ export const CONTEXT_ENGINE_RELATIONSHIPS_WORKFLOW = {
     }),
   management: CONTEXT_ENGINE_WORKFLOW_MANAGEMENT,
 } as const satisfies ManagedWorkflowDefinition<ContextEngineRelationshipsWorkflowTemplateValues>;
+
+export const CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID = 'system-context-engine-source-dreaming';
+
+export interface ContextEngineSourceDreamingWorkflowTemplateValues
+  extends ContextEngineDreamingWorkflowTemplateValues {
+  /** The id of the source this instance binds: a hash of its type and value. */
+  sourceId: string;
+  /** The source type; only `esql` sources are bound. */
+  sourceType: 'esql';
+  /** The ES|QL query of the source. */
+  sourceValue: string;
+}
+
+/**
+ * Binds the entity and relationship types of one AI index's dreaming config to the fields of one
+ * of its ES|QL sources, and records them as knowledge items with access patterns.
+ */
+export const CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW = {
+  id: CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID,
+  pluginId: 'contextEngine',
+  version: 1,
+  billable: false,
+  yamlTemplate: (values) =>
+    renderJsonTemplate(SOURCE_DREAMING_ESQL_YAML, {
+      __NAME__: `Source dreaming: ${values.aiIndexId} (${values.sourceId})`,
+      __AI_INDEX_ID__: values.aiIndexId,
+      __CONCURRENCY_KEY__: `context-engine-source-dreaming-${values.instanceKey}-${values.sourceId}`,
+      __SOURCE_ID__: values.sourceId,
+      __SOURCE_QUERY__: values.sourceValue,
+      __INTERVAL_MINUTES__: values.intervalMinutes,
+      __CONNECTOR_ID__: values.connectorId,
+      __INSTRUCTIONS__: values.instructions,
+      __ENTITY_TYPES__: values.entityTypes,
+      __RELATIONSHIP_TYPES__: values.relationshipTypes,
+    }),
+  management: CONTEXT_ENGINE_WORKFLOW_MANAGEMENT,
+} as const satisfies ManagedWorkflowDefinition<ContextEngineSourceDreamingWorkflowTemplateValues>;

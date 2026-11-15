@@ -1,0 +1,269 @@
+version: '1'
+name: __NAME__
+description: 'Binds the entity and relationship types of a Context Engine AI index dreaming config to the fields of one of its ES|QL sources, and records them as knowledge items with access patterns. Binds again only when the source columns or the config change.'
+enabled: false
+tags:
+  - context-engine
+  - memory
+  - dreaming
+  - sources
+  - scheduled
+settings:
+  timeout: '30m'
+  concurrency:
+    key: __CONCURRENCY_KEY__
+    strategy: drop
+    max: 1
+consts:
+  ai_index_id: __AI_INDEX_ID__
+  source_id: __SOURCE_ID__
+  source_query: __SOURCE_QUERY__
+  connector_id: __CONNECTOR_ID__
+  instructions: __INSTRUCTIONS__
+  entity_types: __ENTITY_TYPES__
+  relationship_types: __RELATIONSHIP_TYPES__
+outputs:
+  - name: mapping_hash
+    type: string
+  - name: config_hash
+    type: string
+  - name: rebind
+    type: boolean
+  - name: llm_calls
+    type: number
+  - name: bound
+    type: number
+  - name: rejected
+    type: number
+  - name: created
+    type: number
+  - name: updated
+    type: number
+  - name: deleted
+    type: number
+  - name: reason
+    type: string
+triggers:
+  - type: scheduled
+    with:
+      every: '__INTERVAL_MINUTES__m'
+  - type: manual
+    inputs:
+      additionalProperties: false
+      properties:
+        force:
+          type: boolean
+          default: false
+          description: Bind the source again even when neither its columns nor the dreaming config changed.
+steps:
+  - name: status
+    type: context-engine.getDreamingStatus
+    with:
+      ai_index_id: '{{ consts.ai_index_id }}'
+
+  - name: paused
+    type: if
+    condition: '${{ steps.status.output.dream != true }}'
+    steps:
+      - name: skip
+        type: workflow.output
+        status: cancelled
+        with:
+          llm_calls: 0
+          reason: '{{ steps.status.output.reason }}'
+
+  - name: last_run
+    type: workflow.getLastRun
+    with:
+      default_hours: 168
+      max_hours: 720
+
+  - name: resume
+    type: if
+    condition: '${{ steps.last_run.output.last_success.execution_id != blank }}'
+    steps:
+      - name: last_output
+        type: kibana.request
+        with:
+          method: GET
+          path: '/s/{{ workflow.spaceId }}/api/workflows/executions/{{ steps.last_run.output.last_success.execution_id }}'
+          query:
+            includeOutput: true
+            omitStepExecutions: true
+
+  - name: profile
+    type: context-engine.profileSource
+    with:
+      source_query: '${{ consts.source_query }}'
+      entity_types: '${{ consts.entity_types }}'
+      relationship_types: '${{ consts.relationship_types }}'
+      instructions: '${{ consts.instructions }}'
+
+  - name: tally
+    type: data.set
+    with:
+      llm_calls: 0
+      bound: 0
+      rejected: 0
+      created: 0
+      updated: 0
+      deleted: 0
+
+  - name: changed
+    type: if
+    condition: >-
+      ${{ inputs.force == true
+      or steps.last_output.output.context.output.mapping_hash != steps.profile.output.mapping_hash
+      or steps.last_output.output.context.output.config_hash != steps.profile.output.config_hash
+      or steps.last_output.output.context.output.rebind == true }}
+    steps:
+      - name: bind
+        type: ai.prompt
+        connector-id: '{{ consts.connector_id }}'
+        connector-id-by-feature: '{% if consts.connector_id == blank %}context_engine_prompt{% endif %}'
+        on-failure:
+          retry:
+            max-attempts: 2
+            delay: '30s'
+        with:
+          prompt: |
+            You map the entity and relationship types of a knowledge base onto the columns of one data source.
+
+            The SOURCE is the result of an ES|QL query. Its PROFILE lists each column with its type and, where known, its ECS description, how many rows have a value (non_empty), how many distinct values it holds (distinct), whether almost every row has its own value (unique), and some of its values.
+
+            For each ENTITY TYPE the source holds records of, return:
+            - type: the entity type, exactly as listed.
+            - key_field: the column that identifies one entity of that type, such as an id or a code. Prefer a unique keyword column. It must be a keyword, integer, long or ip column.
+            - name_field: the column holding the entity's display name, such as a name or title, when there is one; leave it out otherwise. Never the same column as key_field.
+            - attributes: for each attribute listed for that type that a column holds, the attribute and the column.
+            Leave out an entity type the source does not hold. A source can hold several entity types, for example an order row holds a customer id and a product id.
+
+            For each RELATIONSHIP TYPE the source records between two of the entity types you bound, return:
+            - type: the relationship type, exactly as listed.
+            - from and to: the two entity types it links, in the direction the type reads.
+            - from_field and to_field: the columns holding the keys of the from and to entities in the same row. One of them must be the key_field of its entity type.
+            Leave out a relationship type the source does not record.
+
+            Use column names exactly as the PROFILE gives them, and only columns it lists. An empty answer is valid.
+
+            ENTITY TYPES:
+            {%- for entity_type in consts.entity_types %}
+            - {{ entity_type.type }}{% if entity_type.description %}: {{ entity_type.description }}{% endif %}{% if entity_type.attributes.size > 0 %} (attributes: {{ entity_type.attributes | join: ', ' }}){% endif %}
+            {%- endfor %}
+            RELATIONSHIP TYPES:
+            {%- for relationship_type in consts.relationship_types %}
+            - {{ relationship_type.type }}{% if relationship_type.description %}: {{ relationship_type.description }}{% endif %}
+            {%- else %}
+            none: return no relationships.
+            {%- endfor %}
+
+            INSTRUCTIONS:
+
+            {{ consts.instructions }}
+
+            SOURCE:
+            {{ consts.source_query }}
+
+            PROFILE ({{ steps.profile.output.profile.doc_count }} rows, one column per line):
+            {%- for column in steps.profile.output.profile.columns %}
+            {{ column | json }}
+            {%- endfor %}
+          schema:
+            type: object
+            properties:
+              entities:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type:
+                      type: string
+                    key_field:
+                      type: string
+                    name_field:
+                      type: string
+                    attributes:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          attribute:
+                            type: string
+                          field:
+                            type: string
+                        required:
+                          - attribute
+                          - field
+                  required:
+                    - type
+                    - key_field
+              relationships:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type:
+                      type: string
+                    from:
+                      type: string
+                    to:
+                      type: string
+                    from_field:
+                      type: string
+                    to_field:
+                      type: string
+                  required:
+                    - type
+                    - from
+                    - to
+                    - from_field
+                    - to_field
+            required:
+              - entities
+              - relationships
+
+      - name: counted
+        type: data.set
+        with:
+          llm_calls: 1
+
+      - name: validate
+        type: context-engine.validateSourceBindings
+        with:
+          source_id: '${{ consts.source_id }}'
+          source_query: '${{ consts.source_query }}'
+          profile: '${{ steps.profile.output.profile }}'
+          entity_types: '${{ consts.entity_types }}'
+          relationship_types: '${{ consts.relationship_types }}'
+          bindings: '${{ steps.bind.output.content }}'
+
+      - name: apply
+        type: context-engine.applySourceChanges
+        with:
+          ai_index_id: '{{ consts.ai_index_id }}'
+          source_id: '${{ consts.source_id }}'
+          source_index: '{{ steps.profile.output.profile.source_index }}'
+          entities: '${{ steps.validate.output.entities }}'
+          relationships: '${{ steps.validate.output.relationships }}'
+
+      - name: applied
+        type: data.set
+        with:
+          bound: '${{ steps.validate.output.entities.size | plus: steps.validate.output.relationships.size }}'
+          rejected: '${{ steps.validate.output.rejected.size }}'
+          created: '${{ steps.apply.output.created }}'
+          updated: '${{ steps.apply.output.updated }}'
+          deleted: '${{ steps.apply.output.deleted }}'
+
+  - name: output_result
+    type: workflow.output
+    with:
+      mapping_hash: '{{ steps.profile.output.mapping_hash }}'
+      config_hash: '{{ steps.profile.output.config_hash }}'
+      rebind: false
+      llm_calls: '${{ variables.llm_calls | default: 0 }}'
+      bound: '${{ variables.bound | default: 0 }}'
+      rejected: '${{ variables.rejected | default: 0 }}'
+      created: '${{ variables.created | default: 0 }}'
+      updated: '${{ variables.updated | default: 0 }}'
+      deleted: '${{ variables.deleted | default: 0 }}'

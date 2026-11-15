@@ -118,6 +118,9 @@ steps:
         - id
       query:
         bool:
+          must_not:
+            - term:
+                attributes.source.binding: type
           filter:
             - bool:
                 should:
@@ -210,6 +213,9 @@ steps:
                 - governance.lifecycle.status
               query:
                 bool:
+                  must_not:
+                    - term:
+                        attributes.source.binding: type
                   filter:
                     - prefix:
                         type: 'entity.'
@@ -253,6 +259,9 @@ steps:
                 - governance.lifecycle.status
               query:
                 bool:
+                  must_not:
+                    - term:
+                        attributes.source.binding: type
                   filter:
                     - term:
                         type: memory.relationship

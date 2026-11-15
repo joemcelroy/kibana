@@ -212,6 +212,9 @@ steps:
                 - governance.lifecycle.status
               query:
                 bool:
+                  must_not:
+                    - term:
+                        attributes.source.binding: type
                   should:
                     - prefix:
                         type: 'fact.'

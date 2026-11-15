@@ -6,6 +6,7 @@
  */
 
 import { createServerStepDefinition } from '@kbn/workflows-extensions/server';
+import { isSourceTypeItem } from '../../common/source_dreaming';
 import { ExecutionError } from '@kbn/workflows/server';
 import {
   applyDreamChangesStepCommonDefinition,
@@ -96,6 +97,8 @@ export const getApplyDreamChangesStepDefinition = ({
           ki &&
           !isKiDeleted(ki) &&
           kindOf(ki) !== undefined &&
+          // A source's type-level items are not memory dreaming's to change.
+          !isSourceTypeItem(ki) &&
           isVisibleInSpace(ki.permissions, spaceId)
         ) {
           existing.set(kiId, { ...ki, id: kiId });
