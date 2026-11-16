@@ -333,6 +333,12 @@ export class ContextEnginePlugin
       isDreamingAvailable,
       checkWritePrivilege,
       verifyKi,
+      sourceQueries: {
+        getSavedObjectsClient: async (request) => {
+          const [coreStart] = await coreSetup.getStartServices();
+          return coreStart.savedObjects.getScopedClient(request);
+        },
+      },
       feedbackAnalysis: {
         getAiIndexService,
         getImprovementsService,

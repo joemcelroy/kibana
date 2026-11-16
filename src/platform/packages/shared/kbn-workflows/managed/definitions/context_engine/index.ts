@@ -209,7 +209,7 @@ export interface ContextEngineSourceDreamingWorkflowTemplateValues
 export const CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW = {
   id: CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID,
   pluginId: 'contextEngine',
-  version: 2,
+  version: 3,
   billable: false,
   yamlTemplate: (values) =>
     renderJsonTemplate(SOURCE_DREAMING_ESQL_YAML, {
@@ -223,6 +223,7 @@ export const CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW = {
       __INSTRUCTIONS__: values.instructions,
       __ENTITY_TYPES__: values.entityTypes,
       __RELATIONSHIP_TYPES__: values.relationshipTypes,
+      __FACT_TYPES__: values.factTypes,
     }),
   management: CONTEXT_ENGINE_WORKFLOW_MANAGEMENT,
 } as const satisfies ManagedWorkflowDefinition<ContextEngineSourceDreamingWorkflowTemplateValues>;

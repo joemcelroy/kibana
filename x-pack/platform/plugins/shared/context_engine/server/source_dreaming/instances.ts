@@ -589,8 +589,12 @@ export const materializeSourceEntities = async (
     );
   }
 
-  // This source's instances and relationship instances it did not write this run.
-  const stale = cited.filter((ki) => !isSourceTypeItem(ki) && !written.has(ki.id));
+  // This source's instances and relationship instances it did not write this run; its type-level
+  // items and facts are other steps' to keep or remove.
+  const stale = cited.filter(
+    (ki) =>
+      ki.attributes?.[SOURCE_BINDING_ATTRIBUTE] === SOURCE_INSTANCE_BINDING && !written.has(ki.id)
+  );
   if (stale.length > 0) {
     const removed = await removeSourceKis({ ...context, sourceId }, stale);
     result.deleted += removed.deleted;

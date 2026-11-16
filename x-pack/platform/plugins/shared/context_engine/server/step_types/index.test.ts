@@ -27,6 +27,7 @@ describe('registerStepDefinitions', () => {
       checkWritePrivilege: async () => true,
       ...telemetry,
       verifyKi: jest.fn(),
+      sourceQueries: { getSavedObjectsClient: jest.fn() },
       feedbackAnalysis: {
         getAiIndexService: () => ({} as AiIndexService),
         getImprovementsService: () => ({} as ImprovementsServiceApi),
@@ -58,6 +59,8 @@ describe('registerStepDefinitions', () => {
       'context-engine.validateSourceBindings',
       'context-engine.applySourceChanges',
       'context-engine.materializeSourceEntities',
+      'context-engine.collectSourceQueries',
+      'context-engine.applySourceFacts',
     ]);
   });
 });

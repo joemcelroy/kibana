@@ -79,6 +79,7 @@ describe('CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW', () => {
       instructions: values.instructions,
       entity_types: values.entityTypes,
       relationship_types: values.relationshipTypes,
+      fact_types: values.factTypes,
     });
   });
 
@@ -127,12 +128,16 @@ describe('CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW', () => {
     expect(names.indexOf('profile')).toBeLessThan(names.indexOf('changed'));
   });
 
-  it('makes its only model call inside the changed branch, and counts it', () => {
+  it('makes its model calls only inside the changed and matching branches, and counts them', () => {
     const { steps } = render();
     const changed = getStep(steps, 'changed');
     const prompts = collect(steps, 'ai.prompt');
 
-    expect(prompts.map(({ name }) => name)).toEqual(['bind']);
+    expect(prompts.map(({ name }) => name)).toEqual(['bind', 'match_facts']);
+    expect((getStep(steps, 'matching').steps ?? []).map(({ name }) => name)).toEqual([
+      'match_facts',
+      'counted_match',
+    ]);
     expect(collect(steps, 'ai.agent')).toEqual([]);
     expect((changed.steps ?? []).map(({ name }) => name)).toEqual([
       'bind',
@@ -150,6 +155,7 @@ describe('CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW', () => {
     const changed = (last: Record<string, unknown> | undefined, inputs = {}) =>
       evaluate(condition, {
         inputs,
+        consts: { entity_types: values.entityTypes },
         steps: {
           profile: { output: profileOutput },
           ...(last && { last_output: lastOutput(last) }),
@@ -170,6 +176,21 @@ describe('CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW', () => {
 
     it('binds again when the dreaming config changed', () => {
       expect(changed({ mapping_hash: 'm-1', config_hash: 'c-0', rebind: false })).toBe(true);
+    });
+
+    it('never binds without entity types: a fact-only config only matches saved queries', () => {
+      const scope = (last: Record<string, unknown> | undefined, inputs = {}) => ({
+        inputs,
+        consts: { entity_types: [] },
+        steps: {
+          profile: { output: profileOutput },
+          ...(last && { last_output: lastOutput(last) }),
+        },
+      });
+      expect(evaluate(condition, scope(undefined))).toBe(false);
+      expect(
+        evaluate(condition, scope({ mapping_hash: 'm-0', rebind: true }, { force: true }))
+      ).toBe(false);
     });
 
     it('binds again when the last run asked for it, or the run is forced', () => {
@@ -194,6 +215,7 @@ describe('CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW', () => {
     const output = getStep(steps, 'output_result').with ?? {};
     const scope = {
       inputs: {},
+      consts: { entity_types: values.entityTypes },
       steps: {
         profile: { output: profileOutput },
         last_output: lastOutput({ mapping_hash: 'm-1', config_hash: 'c-1', rebind: false }),
@@ -216,12 +238,53 @@ describe('CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW', () => {
     ).toBe(false);
   });
 
-  it('reports one model call for a run that binds', () => {
+  it('reports one model call for a run that binds, and two when it also matches', () => {
     const { steps } = render();
     const output = getStep(steps, 'output_result').with ?? {};
     const variables = { ...getStep(steps, 'tally').with, ...getStep(steps, 'counted').with };
 
     expect(evaluate(output.llm_calls, { variables })).toBe(1);
+    const matched = {
+      ...variables,
+      llm_calls: evaluate(getStep(steps, 'counted_match').with?.llm_calls, { variables }),
+    };
+    expect(evaluate(output.llm_calls, { variables: matched })).toBe(2);
+  });
+
+  it('matches saved queries to fact types only when the collect step says they changed', () => {
+    const { steps } = render();
+    const matching = getStep(steps, 'matching');
+
+    expect(getStep(steps, 'collect').with).toEqual({
+      source_index: '{{ steps.profile.output.profile.source_index }}',
+      fact_types: '${{ consts.fact_types }}',
+      last_candidates_hash: '{{ steps.last_output.output.context.output.candidates_hash }}',
+      force: '${{ inputs.force == true }}',
+    });
+    expect(evaluate(matching.condition, { steps: { collect: { output: { match: false } } } })).toBe(
+      false
+    );
+    expect(evaluate(matching.condition, { steps: {} })).toBe(false);
+    expect(evaluate(matching.condition, { steps: { collect: { output: { match: true } } } })).toBe(
+      true
+    );
+  });
+
+  it('writes facts every run, from this run matches or the last run ones, and keeps them', () => {
+    const { steps } = render();
+    const output = getStep(steps, 'output_result').with ?? {};
+
+    expect(getStep(steps, 'facts').with).toEqual({
+      ai_index_id: '{{ consts.ai_index_id }}',
+      source_id: '${{ consts.source_id }}',
+      fact_types: '${{ consts.fact_types }}',
+      candidates: '${{ steps.collect.output.candidates }}',
+      matched: '${{ steps.collect.output.match == true }}',
+      matches: '${{ steps.match_facts.output.content }}',
+      previous_matches: '${{ steps.last_output.output.context.output.fact_matches }}',
+    });
+    expect(output.fact_matches).toBe('${{ steps.facts.output.fact_matches }}');
+    expect(output.candidates_hash).toBe('{{ steps.collect.output.candidates_hash }}');
   });
 
   it('materializes the instances on every run, after the bind branch, with no model call', () => {

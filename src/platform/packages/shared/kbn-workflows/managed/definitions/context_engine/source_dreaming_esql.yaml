@@ -22,6 +22,7 @@ consts:
   instructions: __INSTRUCTIONS__
   entity_types: __ENTITY_TYPES__
   relationship_types: __RELATIONSHIP_TYPES__
+  fact_types: __FACT_TYPES__
 outputs:
   - name: mapping_hash
     type: string
@@ -49,6 +50,16 @@ outputs:
     type: number
   - name: bound_values_hash
     type: string
+  - name: candidates_hash
+    type: string
+  - name: fact_matches
+    type: array
+  - name: facts_created
+    type: number
+  - name: facts_updated
+    type: number
+  - name: facts_deleted
+    type: number
   - name: reason
     type: string
 triggers:
@@ -120,8 +131,10 @@ steps:
 
   - name: changed
     type: if
+    # Liquid reads and/or right to left: entity types are required, then any one of the rest.
     condition: >-
-      ${{ inputs.force == true
+      ${{ consts.entity_types.size > 0
+      and inputs.force == true
       or steps.last_output.output.context.output.mapping_hash != steps.profile.output.mapping_hash
       or steps.last_output.output.context.output.config_hash != steps.profile.output.config_hash
       or steps.last_output.output.context.output.rebind == true }}
@@ -273,6 +286,88 @@ steps:
       source_query: '${{ consts.source_query }}'
       source_index: '{{ steps.profile.output.profile.source_index }}'
 
+  - name: collect
+    type: context-engine.collectSourceQueries
+    on-failure:
+      continue: true
+    with:
+      source_index: '{{ steps.profile.output.profile.source_index }}'
+      fact_types: '${{ consts.fact_types }}'
+      last_candidates_hash: '{{ steps.last_output.output.context.output.candidates_hash }}'
+      force: '${{ inputs.force == true }}'
+
+  - name: matching
+    type: if
+    condition: '${{ steps.collect.output.match == true }}'
+    steps:
+      - name: match_facts
+        type: ai.prompt
+        connector-id: '{{ consts.connector_id }}'
+        connector-id-by-feature: '{% if consts.connector_id == blank %}context_engine_prompt{% endif %}'
+        on-failure:
+          continue: true
+        with:
+          prompt: |
+            You decide which saved queries measure a fact of a knowledge base.
+
+            Each QUERY is an ES|QL query a saved search, visualization or dashboard runs over a data source. For each query whose result is a fact of one of the FACT TYPES, return:
+            - candidate_id: the query's id, exactly as listed.
+            - fact_type: the fact type, exactly as listed.
+            - title: a short statement of what the query's value is, such as "Open support cases" or "Monthly revenue".
+            Leave out a query that measures none of the fact types. An empty answer is valid.
+
+            FACT TYPES:
+            {%- for fact_type in consts.fact_types %}
+            - {{ fact_type.type }}{% if fact_type.description %}: {{ fact_type.description }}{% endif %}
+            {%- endfor %}
+
+            INSTRUCTIONS:
+
+            {{ consts.instructions }}
+
+            QUERIES (one per line):
+            {%- for candidate in steps.collect.output.candidates %}
+            {{ candidate | json }}
+            {%- endfor %}
+          schema:
+            type: object
+            properties:
+              matches:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    candidate_id:
+                      type: string
+                    fact_type:
+                      type: string
+                    title:
+                      type: string
+                  required:
+                    - candidate_id
+                    - fact_type
+                    - title
+            required:
+              - matches
+
+      - name: counted_match
+        type: data.set
+        with:
+          llm_calls: '${{ variables.llm_calls | plus: 1 }}'
+
+  - name: facts
+    type: context-engine.applySourceFacts
+    on-failure:
+      continue: true
+    with:
+      ai_index_id: '{{ consts.ai_index_id }}'
+      source_id: '${{ consts.source_id }}'
+      fact_types: '${{ consts.fact_types }}'
+      candidates: '${{ steps.collect.output.candidates }}'
+      matched: '${{ steps.collect.output.match == true }}'
+      matches: '${{ steps.match_facts.output.content }}'
+      previous_matches: '${{ steps.last_output.output.context.output.fact_matches }}'
+
   - name: output_result
     type: workflow.output
     with:
@@ -282,11 +377,17 @@ steps:
       rebind: >-
         ${{ variables.rebound != true
         and steps.last_output.output.context.output.bound_values_hash != blank
+        and steps.materialize.output.bound_values_hash != blank
         and steps.last_output.output.context.output.bound_values_hash != steps.materialize.output.bound_values_hash }}
       bound_values_hash: '{{ steps.materialize.output.bound_values_hash }}'
       instances_created: '${{ steps.materialize.output.created }}'
       instances_updated: '${{ steps.materialize.output.updated }}'
       instances_deleted: '${{ steps.materialize.output.deleted }}'
+      candidates_hash: '{{ steps.collect.output.candidates_hash }}'
+      fact_matches: '${{ steps.facts.output.fact_matches }}'
+      facts_created: '${{ steps.facts.output.created | default: 0 }}'
+      facts_updated: '${{ steps.facts.output.updated | default: 0 }}'
+      facts_deleted: '${{ steps.facts.output.deleted | default: 0 }}'
       llm_calls: '${{ variables.llm_calls | default: 0 }}'
       bound: '${{ variables.bound | default: 0 }}'
       rejected: '${{ variables.rejected | default: 0 }}'

@@ -20,6 +20,14 @@ import {
 } from '../../common/step_types/apply_source_changes';
 import { GET_DREAMING_STATUS_STEP_ID } from '../../common/step_types/get_dreaming_status';
 import {
+  APPLY_SOURCE_FACTS_STEP_ID,
+  applySourceFactsInputSchema,
+} from '../../common/step_types/apply_source_facts';
+import {
+  COLLECT_SOURCE_QUERIES_STEP_ID,
+  collectSourceQueriesInputSchema,
+} from '../../common/step_types/collect_source_queries';
+import {
   MATERIALIZE_SOURCE_ENTITIES_STEP_ID,
   materializeSourceEntitiesInputSchema,
 } from '../../common/step_types/materialize_source_entities';
@@ -100,6 +108,7 @@ describe('the source dreaming workflow', () => {
       instructions: '',
       entity_types: [{ type: 'customer', attributes: ['tier'] }],
       relationship_types: [{ type: 'refers' }],
+      fact_types: [],
     });
   });
 
@@ -115,6 +124,8 @@ describe('the source dreaming workflow', () => {
         VALIDATE_SOURCE_BINDINGS_STEP_ID,
         APPLY_SOURCE_CHANGES_STEP_ID,
         MATERIALIZE_SOURCE_ENTITIES_STEP_ID,
+        COLLECT_SOURCE_QUERIES_STEP_ID,
+        APPLY_SOURCE_FACTS_STEP_ID,
       ])
     );
   });
@@ -124,6 +135,8 @@ describe('the source dreaming workflow', () => {
     ['validate', validateSourceBindingsInputSchema],
     ['apply', applySourceChangesInputSchema],
     ['materialize', materializeSourceEntitiesInputSchema],
+    ['collect', collectSourceQueriesInputSchema],
+    ['facts', applySourceFactsInputSchema],
   ] as const)('passes the %s step exactly the inputs its schema takes', (name, schema) => {
     expect(Object.keys(getStep(steps, name).with ?? {}).sort()).toEqual(
       Object.keys(schema.shape).sort()

@@ -50,14 +50,18 @@ export const sourceDreamingWorkflowIdFor = (
     sourceId
   )}`;
 
-/** The sources of an AI index that source dreaming binds: its ES|QL ones, by id. */
+/**
+ * The sources of an AI index that source dreaming reads: its ES|QL ones, by id, when the config has
+ * an entity type to bind or a fact type to match saved queries to.
+ */
 export const dreamedSourcesOf = (
   aiIndex: AiIndexItem | undefined
 ): Map<string, AiIndexSource & { type: 'esql' }> => {
   if (!aiIndex?.dreaming || !shouldDream(aiIndex)) {
     return new Map();
   }
-  if (dreamingTypesOf(aiIndex.dreaming).entities.length === 0) {
+  const { entities, facts } = dreamingTypesOf(aiIndex.dreaming);
+  if (entities.length === 0 && facts.length === 0) {
     return new Map();
   }
   return new Map(

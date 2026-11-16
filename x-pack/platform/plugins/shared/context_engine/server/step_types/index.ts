@@ -25,6 +25,11 @@ import { getProfileSourceStepDefinition } from './profile_source';
 import { getValidateSourceBindingsStepDefinition } from './validate_source_bindings';
 import { getApplySourceChangesStepDefinition } from './apply_source_changes';
 import { getMaterializeSourceEntitiesStepDefinition } from './materialize_source_entities';
+import {
+  getCollectSourceQueriesStepDefinition,
+  type SourceQueriesStepDependencies,
+} from './collect_source_queries';
+import { getApplySourceFactsStepDefinition } from './apply_source_facts';
 
 /** Registers the KI, feedback analysis and dreaming workflow steps. */
 export const registerStepDefinitions = ({
@@ -32,8 +37,10 @@ export const registerStepDefinitions = ({
   feedbackAnalysis,
   dreaming,
   verifyKi,
+  sourceQueries,
   ...deps
 }: DreamingKiStepDependencies & {
+  sourceQueries: SourceQueriesStepDependencies;
   workflowsExtensions: WorkflowsExtensionsServerPluginSetup;
   feedbackAnalysis: FeedbackAnalysisStepDependencies;
   dreaming: DreamingStepDependencies;
@@ -52,4 +59,8 @@ export const registerStepDefinitions = ({
   workflowsExtensions.registerStepDefinition(getValidateSourceBindingsStepDefinition(deps));
   workflowsExtensions.registerStepDefinition(getApplySourceChangesStepDefinition(deps));
   workflowsExtensions.registerStepDefinition(getMaterializeSourceEntitiesStepDefinition(deps));
+  workflowsExtensions.registerStepDefinition(
+    getCollectSourceQueriesStepDefinition({ ...deps, ...sourceQueries })
+  );
+  workflowsExtensions.registerStepDefinition(getApplySourceFactsStepDefinition(deps));
 };

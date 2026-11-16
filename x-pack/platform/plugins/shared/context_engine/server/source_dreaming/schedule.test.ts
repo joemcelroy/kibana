@@ -64,13 +64,17 @@ describe('dreamedSourcesOf', () => {
     expect([...dreamedSourcesOf(aiIndex()).values()]).toEqual([CUSTOMERS, ORDERS]);
   });
 
-  it('binds nothing with dreaming off, or without an entity type', () => {
+  it('reads nothing with dreaming off, or without an entity or fact type', () => {
     expect(dreamedSourcesOf(aiIndex({ dreaming: { ...dreaming, enabled: false } })).size).toBe(0);
+    expect(dreamedSourcesOf(aiIndex({ dreaming: { enabled: true } })).size).toBe(0);
+    expect(dreamedSourcesOf(undefined).size).toBe(0);
+  });
+
+  it('reads the ES|QL sources of an AI index with fact types only, to match saved queries', () => {
     expect(
       dreamedSourcesOf(aiIndex({ dreaming: { enabled: true, facts: [{ type: 'preference' }] } }))
         .size
-    ).toBe(0);
-    expect(dreamedSourcesOf(undefined).size).toBe(0);
+    ).toBe(2);
   });
 });
 

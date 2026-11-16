@@ -61,6 +61,14 @@ export const SOURCE_BINDING_ATTRIBUTE = 'source.binding';
 export const SOURCE_TYPE_BINDING = 'type';
 /** `instance` on an item a source holds one row (key) of. */
 export const SOURCE_INSTANCE_BINDING = 'instance';
+/** `fact` on a fact a source reads from a saved query over its index. */
+export const SOURCE_FACT_BINDING = 'fact';
+
+/** On a source fact: the saved object its query comes from, `<type>:<id>`. */
+export const SOURCE_SAVED_OBJECT_ATTRIBUTE = 'source.saved_object';
+/** On a source fact: the value its query returned on the last run, and since when. */
+export const SOURCE_VALUE_ATTRIBUTE = 'source.value';
+export const SOURCE_VALUE_SINCE_ATTRIBUTE = 'source.value_since';
 
 /** The prefix of the `derived_from` reference an item cites its source with. */
 export const SOURCE_URI_PREFIX = 'source://';
