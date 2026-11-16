@@ -1,0 +1,232 @@
+version: '1'
+name: __NAME__
+description: 'Maps the entity and relationship types of a Context Engine AI index dreaming config onto the files, folders and people of a Google Drive connector source, and records the files changed since the last run as entity items read in place through the connector. Maps again only when the config changes.'
+enabled: false
+tags:
+  - context-engine
+  - memory
+  - dreaming
+  - sources
+  - scheduled
+settings:
+  timeout: '30m'
+  concurrency:
+    key: __CONCURRENCY_KEY__
+    strategy: drop
+    max: 1
+consts:
+  ai_index_id: __AI_INDEX_ID__
+  source_id: __SOURCE_ID__
+  drive_connector_id: __DRIVE_CONNECTOR_ID__
+  connector_id: __CONNECTOR_ID__
+  instructions: __INSTRUCTIONS__
+  entity_types: __ENTITY_TYPES__
+  relationship_types: __RELATIONSHIP_TYPES__
+outputs:
+  - name: config_hash
+    type: string
+  - name: mapping
+    type: array
+  - name: cursor
+    type: string
+  - name: llm_calls
+    type: number
+  - name: files
+    type: number
+  - name: created
+    type: number
+  - name: updated
+    type: number
+  - name: deleted
+    type: number
+  - name: relationships
+    type: number
+  - name: reason
+    type: string
+triggers:
+  - type: scheduled
+    with:
+      every: '__INTERVAL_MINUTES__m'
+  - type: manual
+    inputs:
+      additionalProperties: false
+      properties:
+        force:
+          type: boolean
+          default: false
+          description: Map the Drive kinds again and read every file, even when the dreaming config did not change.
+steps:
+  - name: status
+    type: context-engine.getDreamingStatus
+    with:
+      ai_index_id: '{{ consts.ai_index_id }}'
+
+  - name: paused
+    type: if
+    condition: '${{ steps.status.output.dream != true }}'
+    steps:
+      - name: skip
+        type: workflow.output
+        status: cancelled
+        with:
+          llm_calls: 0
+          reason: '{{ steps.status.output.reason }}'
+
+  - name: last_run
+    type: workflow.getLastRun
+    with:
+      default_hours: 168
+      max_hours: 720
+
+  - name: resume
+    type: if
+    condition: '${{ steps.last_run.output.last_success.execution_id != blank }}'
+    steps:
+      - name: last_output
+        type: kibana.request
+        with:
+          method: GET
+          path: '/s/{{ workflow.spaceId }}/api/workflows/executions/{{ steps.last_run.output.last_success.execution_id }}'
+          query:
+            includeOutput: true
+            omitStepExecutions: true
+
+  - name: prepare
+    type: context-engine.prepareDriveSource
+    with:
+      entity_types: '${{ consts.entity_types }}'
+      relationship_types: '${{ consts.relationship_types }}'
+      instructions: '${{ consts.instructions }}'
+      last_config_hash: '{{ steps.last_output.output.context.output.config_hash }}'
+      last_cursor: '{{ steps.last_output.output.context.output.cursor }}'
+      force: '${{ inputs.force == true }}'
+
+  - name: tally
+    type: data.set
+    with:
+      llm_calls: 0
+
+  - name: mapping
+    type: if
+    condition: '${{ steps.prepare.output.map == true }}'
+    steps:
+      - name: map
+        type: ai.prompt
+        connector-id: '{{ consts.connector_id }}'
+        connector-id-by-feature: '{% if consts.connector_id == blank %}context_engine_prompt{% endif %}'
+        on-failure:
+          retry:
+            max-attempts: 2
+            delay: '30s'
+        with:
+          prompt: |
+            You map what Google Drive file metadata holds onto the entity and relationship types of a knowledge base.
+
+            Drive metadata holds these KINDS of things:
+            - document: a file, such as a doc, a PDF or a slide deck.
+            - spreadsheet: a Google Sheet (a document unless mapped on its own).
+            - folder: a Drive folder.
+            - person: a person who owns or last modified a file, known by name and email.
+            And these LINKS:
+            - owner: a file to the person who owns it.
+            - last_modifier: a file to the person who last modified it.
+            - parent: a file to the folder it is in.
+
+            For each kind that one of the ENTITY TYPES describes, return the kind and the entity type. For each link that one of the RELATIONSHIP TYPES describes, return the link and the relationship type. Use types exactly as listed. Leave out what no type describes; an empty answer is valid.
+
+            ENTITY TYPES:
+            {%- for entity_type in consts.entity_types %}
+            - {{ entity_type.type }}{% if entity_type.description %}: {{ entity_type.description }}{% endif %}
+            {%- endfor %}
+            RELATIONSHIP TYPES:
+            {%- for relationship_type in consts.relationship_types %}
+            - {{ relationship_type.type }}{% if relationship_type.description %}: {{ relationship_type.description }}{% endif %}
+            {%- else %}
+            none: return no relationships.
+            {%- endfor %}
+
+            INSTRUCTIONS:
+
+            {{ consts.instructions }}
+          schema:
+            type: object
+            properties:
+              entities:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    kind:
+                      type: string
+                      enum: [document, spreadsheet, folder, person]
+                    type:
+                      type: string
+                  required:
+                    - kind
+                    - type
+              relationships:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    link:
+                      type: string
+                      enum: [owner, last_modifier, parent]
+                    type:
+                      type: string
+                  required:
+                    - link
+                    - type
+            required:
+              - entities
+              - relationships
+
+      - name: counted
+        type: data.set
+        with:
+          llm_calls: 1
+
+  - name: search
+    type: google_drive.searchFiles
+    connector-id: '{{ consts.drive_connector_id }}'
+    with:
+      query: '{{ steps.prepare.output.query }}'
+      pageSize: 250
+      orderBy: modifiedTime
+
+  - name: changed_files
+    type: if
+    condition: '${{ steps.search.output.files.size > 0 }}'
+    steps:
+      - name: metadata
+        type: google_drive.getFileMetadata
+        connector-id: '{{ consts.drive_connector_id }}'
+        with:
+          fileIds: '${{ steps.search.output.files | map: "id" }}'
+
+  - name: apply
+    type: context-engine.applyDriveChanges
+    with:
+      ai_index_id: '{{ consts.ai_index_id }}'
+      source_id: '${{ consts.source_id }}'
+      drive_connector_id: '{{ consts.drive_connector_id }}'
+      entity_types: '${{ consts.entity_types }}'
+      relationship_types: '${{ consts.relationship_types }}'
+      mapped: '${{ steps.prepare.output.map == true }}'
+      mapping: '${{ steps.map.output.content }}'
+      previous_mapping: '${{ steps.last_output.output.context.output.mapping }}'
+      files: '${{ steps.metadata.output.files }}'
+      last_cursor: '{{ steps.last_output.output.context.output.cursor }}'
+
+  - name: output_result
+    type: workflow.output
+    with:
+      config_hash: '{{ steps.prepare.output.config_hash }}'
+      mapping: '${{ steps.apply.output.mapping }}'
+      cursor: '{{ steps.apply.output.cursor }}'
+      llm_calls: '${{ variables.llm_calls | default: 0 }}'
+      files: '${{ steps.search.output.files.size | default: 0 }}'
+      created: '${{ steps.apply.output.created }}'
+      updated: '${{ steps.apply.output.updated }}'
+      deleted: '${{ steps.apply.output.deleted }}'
+      relationships: '${{ steps.apply.output.relationships }}'

@@ -30,6 +30,10 @@ import {
   type SourceQueriesStepDependencies,
 } from './collect_source_queries';
 import { getApplySourceFactsStepDefinition } from './apply_source_facts';
+import {
+  getApplyDriveChangesStepDefinition,
+  getPrepareDriveSourceStepDefinition,
+} from './drive_source';
 
 /** Registers the KI, feedback analysis and dreaming workflow steps. */
 export const registerStepDefinitions = ({
@@ -63,4 +67,6 @@ export const registerStepDefinitions = ({
     getCollectSourceQueriesStepDefinition({ ...deps, ...sourceQueries })
   );
   workflowsExtensions.registerStepDefinition(getApplySourceFactsStepDefinition(deps));
+  workflowsExtensions.registerStepDefinition(getPrepareDriveSourceStepDefinition(deps));
+  workflowsExtensions.registerStepDefinition(getApplyDriveChangesStepDefinition(deps));
 };

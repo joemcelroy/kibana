@@ -61,6 +61,8 @@ describe('registerStepDefinitions', () => {
       'context-engine.materializeSourceEntities',
       'context-engine.collectSourceQueries',
       'context-engine.applySourceFacts',
+      'context-engine.prepareDriveSource',
+      'context-engine.applyDriveChanges',
     ]);
   });
 });

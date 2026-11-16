@@ -38,6 +38,7 @@ import {
   CONTEXT_ENGINE_DREAMING_WORKFLOW_ID,
   CONTEXT_ENGINE_FEEDBACK_ANALYSIS_WORKFLOW_ID,
   CONTEXT_ENGINE_RELATIONSHIPS_WORKFLOW_ID,
+  CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_WORKFLOW_ID,
   CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID,
   CONTEXT_ENGINE_TRACE_DREAMING_BATCH_WORKFLOW_ID,
   CONTEXT_ENGINE_TRACE_DREAMING_WORKFLOW_ID,
@@ -80,6 +81,7 @@ import CONTEXT_ENGINE_DREAMING_YAML from './definitions/context_engine/dreaming.
 import CONTEXT_ENGINE_TRACE_DREAMING_YAML from './definitions/context_engine/dreaming_traces.yaml';
 import CONTEXT_ENGINE_TRACE_DREAMING_BATCH_YAML from './definitions/context_engine/dreaming_traces_batch.yaml';
 import CONTEXT_ENGINE_RELATIONSHIPS_YAML from './definitions/context_engine/relationships.yaml';
+import CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_YAML from './definitions/context_engine/source_dreaming_drive.yaml';
 import CONTEXT_ENGINE_SOURCE_DREAMING_ESQL_YAML from './definitions/context_engine/source_dreaming_esql.yaml';
 import type { ManagedWorkflowDefinition, ManagedWorkflowTemplateValues } from './types';
 import { WorkflowSchemaBase } from '../spec/schema';
@@ -164,6 +166,20 @@ const templateRepresentativeValuesById: ManagedWorkflowTemplateValuesById = {
     sourceId: '0123456789abcdef',
     sourceType: 'esql',
     sourceValue: 'FROM customers | WHERE region == "emea" // {{ not liquid }}',
+  },
+  [CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_WORKFLOW_ID]: {
+    aiIndexId: 'my-ai-index',
+    instanceKey: 'my-ai-index-0123456789abcdef',
+    memoriesIndex: 'ai-index-idx-my-ai-index',
+    intervalMinutes: 60,
+    connectorId: 'my-connector',
+    instructions: 'Remember what customers "prefer".\nIgnore {{ small talk }}.',
+    factTypes: [{ type: 'preference', description: 'Something a customer wants: a seat.' }],
+    entityTypes: [{ type: 'person' }, { type: 'document' }],
+    relationshipTypes: [{ type: 'owns', description: 'A person owns a document.' }],
+    sourceId: 'fedcba9876543210',
+    sourceType: 'connector',
+    sourceValue: 'my-drive-connector',
   },
   [CONTEXT_ENGINE_TRACE_DREAMING_BATCH_WORKFLOW_ID]: {
     aiIndexId: 'my-ai-index',
@@ -367,6 +383,11 @@ it.each([
     CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID,
     CONTEXT_ENGINE_SOURCE_DREAMING_ESQL_YAML,
     '3:69075bf3',
+  ],
+  [
+    CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_WORKFLOW_ID,
+    CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_YAML,
+    '1:47ead619',
   ],
   [CONTEXT_ENGINE_TRACE_DREAMING_WORKFLOW_ID, CONTEXT_ENGINE_TRACE_DREAMING_YAML, '5:53938616'],
   [

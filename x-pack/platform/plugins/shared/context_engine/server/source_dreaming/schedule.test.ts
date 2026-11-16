@@ -8,7 +8,10 @@
 import { createHash } from 'crypto';
 import type { ElasticsearchClient, KibanaRequest } from '@kbn/core/server';
 import { httpServerMock, loggingSystemMock } from '@kbn/core/server/mocks';
-import { CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID } from '@kbn/workflows/managed';
+import {
+  CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_WORKFLOW_ID,
+  CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID,
+} from '@kbn/workflows/managed';
 import type { PluginScopedManagedWorkflowsApi } from '@kbn/workflows/server/types';
 import type { AiIndexItem, AiIndexSource } from '../../common/http_api/ai_indices';
 import type { AiIndexService } from '../ai_indices/service';
@@ -31,6 +34,8 @@ const suffix = `support-${createHash('sha256').update(SPACE).digest('hex').slice
 const CUSTOMERS: AiIndexSource = { type: 'esql', value: 'FROM customers' };
 const ORDERS: AiIndexSource = { type: 'esql', value: 'FROM orders' };
 const DRIVE: AiIndexSource = { type: 'connector', value: 'google-drive-1' };
+/** A connector source of a type source dreaming does not read. */
+const SLACK: AiIndexSource = { type: 'connector', value: 'slack-1' };
 
 const dreaming = {
   enabled: true,
@@ -60,8 +65,8 @@ describe('sourceIdOf', () => {
 });
 
 describe('dreamedSourcesOf', () => {
-  it('binds the ES|QL sources of an AI index that dreams with entity types', () => {
-    expect([...dreamedSourcesOf(aiIndex()).values()]).toEqual([CUSTOMERS, ORDERS]);
+  it('reads the ES|QL and connector sources of an AI index that dreams with entity types', () => {
+    expect([...dreamedSourcesOf(aiIndex()).values()]).toEqual([CUSTOMERS, ORDERS, DRIVE]);
   });
 
   it('reads nothing with dreaming off, or without an entity or fact type', () => {
@@ -96,6 +101,8 @@ describe('createSourceDreamingScheduleService', () => {
         (management ?? undefined) as unknown as DreamingWorkflowsApi | undefined,
       getAiIndexService: () => aiIndexService as unknown as AiIndexService,
       getScopedEsClient: async () => esClient,
+      getConnectorTypeId: async (_, connectorId) =>
+        connectorId === DRIVE.value ? '.google_drive' : undefined,
     });
 
   const suffixOf = (source: AiIndexSource) => `${suffix}-${sourceIdOf(source)}`;
@@ -125,10 +132,32 @@ describe('createSourceDreamingScheduleService', () => {
     );
   });
 
-  it('installs, enables and attaches one workflow per ES|QL source', async () => {
-    await createService().reconcile({ aiIndex: aiIndex(), spaceId: SPACE, request });
+  it('installs, enables and attaches one workflow per ES|QL source and Google Drive source', async () => {
+    await createService().reconcile({
+      aiIndex: aiIndex({ sources: [CUSTOMERS, ORDERS, DRIVE, SLACK] }),
+      spaceId: SPACE,
+      request,
+    });
 
-    expect(client.install).toHaveBeenCalledTimes(2);
+    expect(client.install).toHaveBeenCalledTimes(3);
+    expect(client.install).toHaveBeenCalledWith(CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_WORKFLOW_ID, {
+      spaceId: SPACE,
+      workflowIdSuffix: suffixOf(DRIVE),
+      values: expect.objectContaining({
+        sourceId: sourceIdOf(DRIVE),
+        sourceType: 'connector',
+        sourceValue: 'google-drive-1',
+      }),
+    });
+    expect(aiIndexService.addAutomation).toHaveBeenCalledWith('support', SPACE, {
+      type: 'workflow',
+      value: sourceDreamingWorkflowIdFor(
+        'support',
+        SPACE,
+        sourceIdOf(DRIVE),
+        CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_WORKFLOW_ID
+      ),
+    });
     expect(client.install).toHaveBeenCalledWith(CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID, {
       spaceId: SPACE,
       workflowIdSuffix: suffixOf(CUSTOMERS),
@@ -161,13 +190,13 @@ describe('createSourceDreamingScheduleService', () => {
       request,
     });
 
-    expect(client.install).toHaveBeenCalledTimes(2);
+    expect(client.install).toHaveBeenCalledTimes(3);
     expect(aiIndexService.addAutomation).not.toHaveBeenCalled();
   });
 
   it('removes the workflow and the items of a source that was removed, and keeps the others', async () => {
     await createService().reconcile({
-      aiIndex: aiIndex({ sources: [CUSTOMERS] }),
+      aiIndex: aiIndex({ sources: [CUSTOMERS, DRIVE] }),
       previous: aiIndex(),
       spaceId: SPACE,
       request,
@@ -192,7 +221,7 @@ describe('createSourceDreamingScheduleService', () => {
         sourceId: sourceIdOf(ORDERS),
       })
     );
-    expect(client.install).toHaveBeenCalledTimes(1);
+    expect(client.install).toHaveBeenCalledTimes(2);
   });
 
   it('removes every source workflow and its items when dreaming is turned off', async () => {
@@ -203,8 +232,8 @@ describe('createSourceDreamingScheduleService', () => {
       request,
     });
 
-    expect(client.uninstall).toHaveBeenCalledTimes(2);
-    expect(removeSourceKis).toHaveBeenCalledTimes(2);
+    expect(client.uninstall).toHaveBeenCalledTimes(3);
+    expect(removeSourceKis).toHaveBeenCalledTimes(3);
     expect(client.install).not.toHaveBeenCalled();
     expect(workflowsManagement.updateWorkflow).not.toHaveBeenCalled();
   });
@@ -225,8 +254,15 @@ describe('createSourceDreamingScheduleService', () => {
   it('removes every source workflow and its items when the AI index is deleted', async () => {
     await createService().remove({ previous: aiIndex(), spaceId: SPACE, request });
 
-    expect(client.uninstall).toHaveBeenCalledTimes(2);
-    expect(removeSourceKis).toHaveBeenCalledTimes(2);
+    expect(client.uninstall).toHaveBeenCalledTimes(3);
+    expect(client.uninstall).toHaveBeenCalledWith(
+      CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_WORKFLOW_ID,
+      {
+        spaceId: SPACE,
+        workflowIdSuffix: suffixOf(DRIVE),
+      }
+    );
+    expect(removeSourceKis).toHaveBeenCalledTimes(3);
     expect(aiIndexService.removeAutomation).not.toHaveBeenCalled();
   });
 

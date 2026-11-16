@@ -497,6 +497,14 @@ export class ContextEnginePlugin
       getAiIndexService: () => aiIndexService,
       getScopedEsClient: async (request) =>
         coreStart.elasticsearch.client.asScoped(request).asCurrentUser,
+      getConnectorTypeId: async (request, connectorId) => {
+        try {
+          const actionsClient = await startDeps.actions.getActionsClientWithRequest(request);
+          return (await actionsClient.get({ id: connectorId })).actionTypeId;
+        } catch {
+          return undefined;
+        }
+      },
     });
 
     const soClient = coreStart.savedObjects.createInternalRepository();

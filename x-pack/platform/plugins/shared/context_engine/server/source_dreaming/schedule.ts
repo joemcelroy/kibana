@@ -7,8 +7,14 @@
 
 import type { ElasticsearchClient, KibanaRequest, Logger } from '@kbn/core/server';
 import pRetry from 'p-retry';
-import { CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID } from '@kbn/workflows/managed';
-import type { ContextEngineSourceDreamingWorkflowTemplateValues } from '@kbn/workflows/managed';
+import {
+  CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_WORKFLOW_ID,
+  CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID,
+} from '@kbn/workflows/managed';
+import type {
+  ContextEngineSourceDreamingDriveWorkflowTemplateValues,
+  ContextEngineSourceDreamingWorkflowTemplateValues,
+} from '@kbn/workflows/managed';
 import type { PluginScopedManagedWorkflowsApi } from '@kbn/workflows/server/types';
 import { dreamingTypesOf } from '../../common/dreaming';
 import type { AiIndexItem, AiIndexSource } from '../../common/http_api/ai_indices';
@@ -38,25 +44,35 @@ export const sourceWorkflowIdSuffixFor = (
   sourceId: string
 ): string => `${managedWorkflowIdSuffixFor(aiIndexId, spaceId)}-${sourceId}`;
 
+/** The connector type whose sources source dreaming reads. */
+export const GOOGLE_DRIVE_CONNECTOR_TYPE = '.google_drive';
+
+/** The managed workflow definition of a source: one for ES|QL, one for Google Drive. */
+type SourceDreamingDefinitionId =
+  | typeof CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID
+  | typeof CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_WORKFLOW_ID;
+
+export const definitionIdFor = ({
+  type,
+}: Pick<AiIndexSource, 'type'>): SourceDreamingDefinitionId =>
+  type === 'esql'
+    ? CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID
+    : CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_WORKFLOW_ID;
+
 /** The id of the source dreaming workflow of one source of an AI index. */
 export const sourceDreamingWorkflowIdFor = (
   aiIndexId: string,
   spaceId: string,
-  sourceId: string
-): string =>
-  `${CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID}-${sourceWorkflowIdSuffixFor(
-    aiIndexId,
-    spaceId,
-    sourceId
-  )}`;
+  sourceId: string,
+  definitionId: string = CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID
+): string => `${definitionId}-${sourceWorkflowIdSuffixFor(aiIndexId, spaceId, sourceId)}`;
 
 /**
- * The sources of an AI index that source dreaming reads: its ES|QL ones, by id, when the config has
- * an entity type to bind or a fact type to match saved queries to.
+ * The sources of an AI index that source dreaming reads, by id: its ES|QL sources and its connector
+ * sources (only Google Drive ones get a workflow), when the config has an entity type to bind or a
+ * fact type to match saved queries to.
  */
-export const dreamedSourcesOf = (
-  aiIndex: AiIndexItem | undefined
-): Map<string, AiIndexSource & { type: 'esql' }> => {
+export const dreamedSourcesOf = (aiIndex: AiIndexItem | undefined): Map<string, AiIndexSource> => {
   if (!aiIndex?.dreaming || !shouldDream(aiIndex)) {
     return new Map();
   }
@@ -66,7 +82,7 @@ export const dreamedSourcesOf = (
   }
   return new Map(
     aiIndex.sources
-      .filter((source): source is AiIndexSource & { type: 'esql' } => source.type === 'esql')
+      .filter(({ type }) => type === 'esql' || (type === 'connector' && entities.length > 0))
       .map((source) => [sourceIdOf(source), source])
   );
 };
@@ -74,16 +90,17 @@ export const dreamedSourcesOf = (
 /** The source dreaming workflow template values for one source of an AI index. */
 export const sourceDreamingTemplateValuesFor = (
   aiIndex: AiIndexItem,
-  source: AiIndexSource & { type: 'esql' },
+  source: AiIndexSource,
   spaceId: string
-): ContextEngineSourceDreamingWorkflowTemplateValues => {
+): ContextEngineSourceDreamingWorkflowTemplateValues &
+  Omit<ContextEngineSourceDreamingDriveWorkflowTemplateValues, 'sourceType'> => {
   if (!aiIndex.dreaming) {
     throw new Error(`AI index '${aiIndex.id}' has no dreaming config`);
   }
   return {
     ...dreamingTemplateValuesFor(aiIndex, aiIndex.dreaming, spaceId),
     sourceId: sourceIdOf(source),
-    sourceType: 'esql',
+    sourceType: source.type as 'esql',
     sourceValue: source.value,
   };
 };
@@ -110,6 +127,7 @@ export const createSourceDreamingScheduleService = ({
   getWorkflowsManagement,
   getAiIndexService,
   getScopedEsClient,
+  getConnectorTypeId,
 }: {
   logger: Logger;
   getManagedWorkflowsClient: () => Promise<PluginScopedManagedWorkflowsApi>;
@@ -118,6 +136,8 @@ export const createSourceDreamingScheduleService = ({
   getAiIndexService: () => AiIndexService;
   /** An Elasticsearch client acting as the user who saved the AI index. */
   getScopedEsClient: (request: KibanaRequest) => Promise<ElasticsearchClient>;
+  /** The type of a connector, or `undefined` when there is none with that id. */
+  getConnectorTypeId: (request: KibanaRequest, connectorId: string) => Promise<string | undefined>;
 }): SourceDreamingScheduleService => {
   const log = logger.get('source_dreaming_schedule');
 
@@ -125,11 +145,12 @@ export const createSourceDreamingScheduleService = ({
     aiIndexId: string,
     spaceId: string,
     sourceId: string,
-    request: KibanaRequest
+    request: KibanaRequest,
+    definitionId: SourceDreamingDefinitionId
   ) => {
     const client = await getManagedWorkflowsClient();
     const run = () =>
-      client.uninstall(CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID, {
+      client.uninstall(definitionId, {
         spaceId,
         workflowIdSuffix: sourceWorkflowIdSuffixFor(aiIndexId, spaceId, sourceId),
       });
@@ -142,7 +163,7 @@ export const createSourceDreamingScheduleService = ({
         throw error;
       }
       await workflowsManagement.cancelAllActiveWorkflowExecutions(
-        sourceDreamingWorkflowIdFor(aiIndexId, spaceId, sourceId),
+        sourceDreamingWorkflowIdFor(aiIndexId, spaceId, sourceId, definitionId),
         spaceId,
         request
       );
@@ -159,30 +180,38 @@ export const createSourceDreamingScheduleService = ({
     });
   };
 
-  const automationFor = (aiIndexId: string, spaceId: string, sourceId: string) =>
+  const automationFor = (
+    aiIndexId: string,
+    spaceId: string,
+    sourceId: string,
+    definitionId: string
+  ) =>
     ({
       type: 'workflow',
-      value: sourceDreamingWorkflowIdFor(aiIndexId, spaceId, sourceId),
+      value: sourceDreamingWorkflowIdFor(aiIndexId, spaceId, sourceId, definitionId),
     } as const);
 
   /** Uninstalls a source's workflow, detaches it, and removes the items it wrote. */
   const removeSource = async (
     aiIndex: AiIndexItem,
-    sourceId: string,
+    source: AiIndexSource,
     spaceId: string,
     request: KibanaRequest,
     { detach }: { detach: boolean }
   ) => {
     const { id: aiIndexId } = aiIndex;
-    await uninstall(aiIndexId, spaceId, sourceId, request);
+    const sourceId = sourceIdOf(source);
+    const definitionId = definitionIdFor(source);
+    // Uninstalling a workflow that was never installed is a no-op.
+    await uninstall(aiIndexId, spaceId, sourceId, request, definitionId);
     if (detach && !aiIndex.managed) {
       await getAiIndexService().removeAutomation(
         aiIndexId,
         spaceId,
-        automationFor(aiIndexId, spaceId, sourceId)
+        automationFor(aiIndexId, spaceId, sourceId, definitionId)
       );
     }
-    const workflowId = sourceDreamingWorkflowIdFor(aiIndexId, spaceId, sourceId);
+    const workflowId = sourceDreamingWorkflowIdFor(aiIndexId, spaceId, sourceId, definitionId);
     const removed = await removeSourceKis({
       esClient: await getScopedEsClient(request),
       aiIndexId,
@@ -200,15 +229,19 @@ export const createSourceDreamingScheduleService = ({
   return {
     async reconcile({ aiIndex, previous, spaceId, request }) {
       const { id: aiIndexId } = aiIndex;
-      const wanted = dreamedSourcesOf(aiIndex);
-      const before = new Map(
-        (previous?.sources ?? [])
-          .filter(({ type }) => type === 'esql')
-          .map((source) => [sourceIdOf(source), source])
-      );
-      for (const sourceId of before.keys()) {
-        if (!wanted.has(sourceId)) {
-          await removeSource(previous ?? aiIndex, sourceId, spaceId, request, { detach: true });
+      const dreamed = dreamedSourcesOf(aiIndex);
+      const wanted = new Map<string, AiIndexSource>();
+      for (const [sourceId, source] of dreamed) {
+        if (
+          source.type === 'esql' ||
+          (await getConnectorTypeId(request, source.value)) === GOOGLE_DRIVE_CONNECTOR_TYPE
+        ) {
+          wanted.set(sourceId, source);
+        }
+      }
+      for (const source of previous?.sources ?? []) {
+        if (!wanted.has(sourceIdOf(source))) {
+          await removeSource(previous ?? aiIndex, source, spaceId, request, { detach: true });
         }
       }
       if (wanted.size === 0) {
@@ -223,13 +256,14 @@ export const createSourceDreamingScheduleService = ({
       }
       const client = await getManagedWorkflowsClient();
       for (const [sourceId, source] of wanted) {
-        await client.install(CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID, {
+        const definitionId = definitionIdFor(source);
+        await client.install(definitionId, {
           spaceId,
           workflowIdSuffix: sourceWorkflowIdSuffixFor(aiIndexId, spaceId, sourceId),
           values: sourceDreamingTemplateValuesFor(aiIndex, source, spaceId),
         });
         await workflowsManagement.updateWorkflow(
-          sourceDreamingWorkflowIdFor(aiIndexId, spaceId, sourceId),
+          sourceDreamingWorkflowIdFor(aiIndexId, spaceId, sourceId, definitionId),
           { enabled: true },
           spaceId,
           request
@@ -238,20 +272,18 @@ export const createSourceDreamingScheduleService = ({
           await getAiIndexService().addAutomation(
             aiIndexId,
             spaceId,
-            automationFor(aiIndexId, spaceId, sourceId)
+            automationFor(aiIndexId, spaceId, sourceId, definitionId)
           );
         }
         log.info(
-          `Installed source dreaming for source '${sourceId}' of AI index '${aiIndexId}' in space '${spaceId}', running as the user who saved its config`
+          `Installed source dreaming for ${source.type} source '${sourceId}' of AI index '${aiIndexId}' in space '${spaceId}', running as the user who saved its config`
         );
       }
     },
 
     async remove({ previous, spaceId, request }) {
       for (const source of previous.sources) {
-        if (source.type === 'esql') {
-          await removeSource(previous, sourceIdOf(source), spaceId, request, { detach: false });
-        }
+        await removeSource(previous, source, spaceId, request, { detach: false });
       }
     },
   };

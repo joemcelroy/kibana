@@ -56,6 +56,7 @@ import {
   writeSourceKi,
   type SourceKiContext,
   type SourceKiDocument,
+  type SourceWriteResult,
 } from './kis';
 import { escapeColumn, esqlLiteral, SOURCE_QUERY_TIMEOUT_MS } from './profile';
 
@@ -209,7 +210,7 @@ export const instanceTitle = ({ key, name }: Pick<InstanceRow, 'key' | 'name'>):
   name === undefined || name === key ? key : `${name} (${key})`;
 
 /** The latest revisions of the instances of an entity type holding any of the given keys. */
-const findByKeyValues = async (
+export const findByKeyValues = async (
   context: SourceKiContext,
   type: string,
   keys: readonly string[]
@@ -294,21 +295,24 @@ export interface InstanceMerge {
  * (when a slot is free) and its reference. Everything else stays as it is, and the title is set
  * only when the instance is created.
  */
+/** One source's row of an entity, and how to write it. */
+export interface InstanceWrite {
+  sourceId: string;
+  /** Where the source holds it, for the content of a new instance. */
+  sourceIndex: string;
+  binding: Pick<InstanceEntityBinding, 'type'>;
+  row: InstanceRow;
+  /** The access pattern that reads it; a source without ES|QL has none. */
+  pattern?: AccessPattern;
+  /** The title of a new instance; `<name> (<key>)` by default. */
+  title?: string;
+  /** The content of a new instance; a line naming the source by default. */
+  base?: string;
+}
+
 export const mergeInstance = (
   current: DreamedKi | undefined,
-  {
-    sourceId,
-    sourceIndex,
-    binding,
-    row,
-    pattern,
-  }: {
-    sourceId: string;
-    sourceIndex: string;
-    binding: InstanceEntityBinding;
-    row: InstanceRow;
-    pattern: AccessPattern;
-  }
+  { sourceId, sourceIndex, binding, row, pattern, title: newTitle, base: newBase }: InstanceWrite
 ): InstanceMerge => {
   const stored = withoutAccessPatternAttributes(current?.attributes);
   const previouslyOwned = new Set(ownedAttributesOf(current, sourceId));
@@ -347,12 +351,13 @@ export const mergeInstance = (
   const otherPatterns = accessPatternsOf(current).filter(
     ({ question_type: label }) => !label.endsWith(sourceTag(sourceId))
   );
-  const noSlot = otherPatterns.length >= MAX_DREAMING_ACCESS_PATTERNS;
-  const patterns = noSlot ? otherPatterns : [...otherPatterns, pattern];
+  const noSlot = pattern !== undefined && otherPatterns.length >= MAX_DREAMING_ACCESS_PATTERNS;
+  const patterns = pattern && !noSlot ? [...otherPatterns, pattern] : otherPatterns;
 
-  const title = current?.title ?? instanceTitle(row);
+  const title = current?.title ?? newTitle ?? instanceTitle(row);
   const base =
     baseContent(current?.content) ??
+    newBase ??
     [
       `${title}: a ${binding.type.replace(/_/g, ' ')} held in ${sourceIndex}.`,
       ...Object.entries(row.attributes).map(([attribute, value]) => `- ${attribute}: ${value}`),
@@ -379,6 +384,87 @@ export const mergeInstance = (
       ]),
     },
   };
+};
+
+/**
+ * Writes one source's row of an entity onto its instance: the instance that already holds the key
+ * (`matched`), else the one memory dreaming gives that name, else, when that one holds another key
+ * of this source, one named after the name and the key.
+ */
+export const upsertInstance = async (
+  context: SourceKiContext,
+  write: InstanceWrite,
+  matched: DreamedKi | undefined,
+  /** Instance ids this run gave keys of this source, so a second key of a name gets its own. */
+  takenNames: Map<string, string>
+): Promise<{ id: string; status: SourceWriteResult; outcome?: InstanceMerge }> => {
+  const { sourceId, binding, row } = write;
+  const name = row.name ?? row.key;
+  const byName = entityId(binding.type, name);
+  const byNameAndKey = entityId(binding.type, `${name} ${row.key}`);
+  let id = matched?.id ?? byName;
+  if (!matched && takenNames.has(id) && takenNames.get(id) !== row.key) {
+    id = byNameAndKey;
+  }
+  let outcome: InstanceMerge | undefined;
+  const build = (current: DreamedKi | undefined) => {
+    outcome = mergeInstance(current, write);
+    return outcome.document;
+  };
+  let status = await writeSourceKi(context, id, build, {
+    refresh: false,
+    accepts: (current) =>
+      !isSourceTypeItem(current) &&
+      !stringsOf(current.attributes?.[SOURCE_KEYS_ATTRIBUTE]).some(
+        (value) => value.startsWith(`${sourceId}:`) && value !== sourceKey(sourceId, row.key)
+      ),
+  });
+  if (status === 'skipped' && !matched && id === byName) {
+    id = byNameAndKey;
+    status = await writeSourceKi(context, id, build, {
+      refresh: false,
+      accepts: (current) => !isSourceTypeItem(current),
+    });
+  }
+  if (status !== 'skipped') {
+    takenNames.set(id, row.key);
+  }
+  return { id, status, outcome };
+};
+
+/** Writes a relationship between two instances, merging into memory dreaming's of the same key. */
+export const writeRelationshipInstance = async (
+  context: SourceKiContext,
+  sourceId: string,
+  binding: Pick<InstanceRelationshipBinding, 'type' | 'from' | 'to'>,
+  fromId: string,
+  toId: string
+): Promise<{ id: string; status: SourceWriteResult }> => {
+  const key = relationshipKey(fromId, binding.type, toId);
+  const id = relationshipId(key);
+  const status = await writeSourceKi(
+    context,
+    id,
+    (current) => ({
+      type: RELATIONSHIP_KI_TYPE,
+      title: current?.title ?? `${binding.from} ${binding.type.replace(/_/g, ' ')} ${binding.to}`,
+      ...(current?.description !== undefined && { description: current.description }),
+      ...(current?.content !== undefined && { content: current.content }),
+      attributes: {
+        ...current?.attributes,
+        [RELATIONSHIP_RELATION_ATTRIBUTE]: binding.type,
+        [RELATIONSHIP_KEY_ATTRIBUTE]: key,
+        [SOURCE_BINDING_ATTRIBUTE]: SOURCE_INSTANCE_BINDING,
+      },
+      references: addReferences(current?.references, [
+        { uri: kiUri(fromId), relation: 'relates_to', description: 'from' },
+        { uri: kiUri(toId), relation: 'relates_to', description: 'to' },
+        { uri: sourceUri(sourceId), relation: 'derived_from' },
+      ]),
+    }),
+    { refresh: false, accepts: (current) => !isSourceTypeItem(current) }
+  );
+  return { id, status };
 };
 
 export interface MaterializeParams {
@@ -463,49 +549,18 @@ export const materializeSourceEntities = async (
     const ids = new Map<string, string>();
     const takenNames = new Map<string, string>();
     for (const row of rows) {
-      const matched = byKey.get(row.key);
-      const name = row.name ?? row.key;
-      let id = matched?.id ?? entityId(binding.type, name);
-      if (!matched && takenNames.has(id) && takenNames.get(id) !== row.key) {
-        id = entityId(binding.type, `${name} ${row.key}`);
-      }
-      const merge = {
-        sourceId,
-        sourceIndex,
-        binding,
-        row,
-        pattern: instancePattern(sourceQuery, sourceId, binding, row),
-      };
-      let outcome: InstanceMerge | undefined;
-      let status = await writeSourceKi(
+      const { id, status, outcome } = await upsertInstance(
         context,
-        id,
-        (current) => {
-          outcome = mergeInstance(current, merge);
-          return outcome.document;
-        },
         {
-          refresh: false,
-          // Two keys of one source sharing a name: the second gets its own item.
-          accepts: (current) =>
-            !isSourceTypeItem(current) &&
-            !stringsOf(current.attributes?.[SOURCE_KEYS_ATTRIBUTE]).some(
-              (value) => value.startsWith(`${sourceId}:`) && value !== sourceKey(sourceId, row.key)
-            ),
-        }
+          sourceId,
+          sourceIndex,
+          binding,
+          row,
+          pattern: instancePattern(sourceQuery, sourceId, binding, row),
+        },
+        byKey.get(row.key),
+        takenNames
       );
-      if (status === 'skipped' && !matched && id === entityId(binding.type, name)) {
-        id = entityId(binding.type, `${name} ${row.key}`);
-        status = await writeSourceKi(
-          context,
-          id,
-          (current) => {
-            outcome = mergeInstance(current, merge);
-            return outcome.document;
-          },
-          { refresh: false, accepts: (current) => !isSourceTypeItem(current) }
-        );
-      }
       if (status === 'skipped') {
         result.skipped.push({
           item: `entity ${binding.type} ${row.key}`,
@@ -513,7 +568,6 @@ export const materializeSourceEntities = async (
         });
         continue;
       }
-      takenNames.set(id, row.key);
       ids.set(row.key, id);
       written.add(id);
       result[status] += 1;
@@ -549,30 +603,12 @@ export const materializeSourceEntities = async (
       if (!fromId || !toId || fromId === toId) {
         continue;
       }
-      const key = relationshipKey(fromId, binding.type, toId);
-      const id = relationshipId(key);
-      const status = await writeSourceKi(
+      const { id, status } = await writeRelationshipInstance(
         context,
-        id,
-        (current) => ({
-          type: RELATIONSHIP_KI_TYPE,
-          title:
-            current?.title ?? `${binding.from} ${binding.type.replace(/_/g, ' ')} ${binding.to}`,
-          ...(current?.description !== undefined && { description: current.description }),
-          ...(current?.content !== undefined && { content: current.content }),
-          attributes: {
-            ...current?.attributes,
-            [RELATIONSHIP_RELATION_ATTRIBUTE]: binding.type,
-            [RELATIONSHIP_KEY_ATTRIBUTE]: key,
-            [SOURCE_BINDING_ATTRIBUTE]: SOURCE_INSTANCE_BINDING,
-          },
-          references: addReferences(current?.references, [
-            { uri: kiUri(fromId), relation: 'relates_to', description: 'from' },
-            { uri: kiUri(toId), relation: 'relates_to', description: 'to' },
-            { uri: sourceUri(sourceId), relation: 'derived_from' },
-          ]),
-        }),
-        { refresh: false, accepts: (current) => !isSourceTypeItem(current) }
+        sourceId,
+        binding,
+        fromId,
+        toId
       );
       if (status === 'skipped') {
         continue;
