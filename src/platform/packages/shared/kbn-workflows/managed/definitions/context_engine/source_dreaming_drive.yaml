@@ -10,9 +10,11 @@ tags:
   - scheduled
 settings:
   timeout: '30m'
+  # One queue per AI index: its sources run one at a time, so a source sees the instances the
+  # sources before it wrote (shared by key) instead of racing them and creating duplicates.
   concurrency:
     key: __CONCURRENCY_KEY__
-    strategy: drop
+    strategy: queue
     max: 1
 consts:
   ai_index_id: __AI_INDEX_ID__

@@ -8,6 +8,8 @@
 import type { AiIndexService } from '../ai_indices/service';
 import { mergeKiDoc } from '../ai_indices/ki_revision';
 import { entityId, relationshipId, relationshipKey } from '../dreaming/ids';
+import type { DreamedKi } from '../dreaming/dreamed_ki';
+import { mergeInstance } from '../source_dreaming/instances';
 import { sourceTypeItemId } from '../source_dreaming/kis';
 import { getMaterializeSourceEntitiesStepDefinition } from './materialize_source_entities';
 import { createMockStepContext, mockKiStepTelemetry, outputOf } from './test_utils';
@@ -209,6 +211,8 @@ describe('getMaterializeSourceEntitiesStepDefinition', () => {
           'source.key_values': ['E-1'],
           [`source.${SOURCE_ID}.key`]: 'E-1',
           [`source.${SOURCE_ID}.attributes`]: ['department'],
+          [`source.${SOURCE_ID}.name`]: 'Ada Lovelace',
+          'source.names': ['Ada Lovelace'],
           'source.binding': 'instance',
           esql: ['FROM employees | WHERE `employee_id` == "E-1" | LIMIT 10'],
         }),
@@ -261,6 +265,35 @@ describe('getMaterializeSourceEntitiesStepDefinition', () => {
     expect(String(stored[ada].content)).toMatch(/^Ada leads the analytical engine work\./);
   });
 
+  it("keeps another source's pattern order, so an unchanged run does not rewrite a shared item", async () => {
+    const stored = seeded();
+    await materialize(stored);
+    // Another source writes its part of the same instance after this source did.
+    const otherPattern = {
+      question_type: `employee E-1 [source ${OTHER_SOURCE_ID}]`,
+      esql_template: 'FROM staff | WHERE `staff_no` == "E-1" | LIMIT 10',
+      esql_example: 'FROM staff | WHERE `staff_no` == "E-1" | LIMIT 10',
+      returns: 'The rows of employee E-1.',
+    };
+    stored[ada] = {
+      ...stored[ada],
+      ...mergeInstance(stored[ada] as unknown as DreamedKi, {
+        sourceId: OTHER_SOURCE_ID,
+        sourceIndex: 'staff',
+        binding: { type: 'employee' },
+        row: { key: 'E-1', keyValue: 'E-1', attributes: {} },
+        pattern: otherPattern,
+      }).document,
+    } as Doc;
+    const patternsBefore = stored[ada].attributes?.access_patterns;
+
+    const { output, esClient } = await materialize(stored);
+
+    expect(output.unchanged).toBe(3);
+    expect(esClient.index).not.toHaveBeenCalled();
+    expect(stored[ada].attributes?.access_patterns).toEqual(patternsBefore);
+  });
+
   it('matches by key before name: another source holding the key keeps its item', async () => {
     const stored = seeded();
     const hr = entityId('employee', 'A. Lovelace');
@@ -286,6 +319,56 @@ describe('getMaterializeSourceEntitiesStepDefinition', () => {
       `${OTHER_SOURCE_ID}:E-1`,
     ]);
     expect(stored[hr].attributes?.esql).toHaveLength(1);
+  });
+
+  it('picks the same item as every other source when two hold one key: the named one', async () => {
+    const stored = seeded();
+    await materialize(stored);
+    const before = structuredClone(stored[ada]);
+    // Another source raced this one and wrote E-1 under its bare key.
+    const bare = entityId('employee', 'E-1');
+    // Listed first, so a lookup that took the first holder would move this source onto it.
+    const raced: Record<string, Doc> = {
+      [bare]: {
+        id: bare,
+        type: 'entity.employee',
+        title: 'E-1',
+        attributes: {
+          'source.keys': [`${OTHER_SOURCE_ID}:E-1`],
+          'source.key_values': ['E-1'],
+          'source.binding': 'instance',
+        },
+        references: [{ uri: `source://${OTHER_SOURCE_ID}`, relation: 'derived_from' }],
+      },
+      ...stored,
+    };
+
+    const { output } = await materialize(raced);
+
+    expect(output).toMatchObject({ deleted: 0, updated: 0, unchanged: 3 });
+    expect(raced[ada]).toEqual(before);
+    expect(raced[bare].attributes?.['source.keys']).toEqual([`${OTHER_SOURCE_ID}:E-1`]);
+  });
+
+  it('names an item another source titled with only its key', async () => {
+    const stored = seeded();
+    const bare = entityId('employee', 'E-1');
+    stored[bare] = {
+      id: bare,
+      type: 'entity.employee',
+      title: 'E-1',
+      attributes: {
+        'source.keys': [`${OTHER_SOURCE_ID}:E-1`],
+        'source.key_values': ['E-1'],
+        'source.binding': 'instance',
+      },
+      references: [{ uri: `source://${OTHER_SOURCE_ID}`, relation: 'derived_from' }],
+    };
+
+    await materialize(stored);
+
+    expect(stored[bare].title).toBe('Ada Lovelace (E-1)');
+    expect(stored[ada]).toBeUndefined();
   });
 
   it('gives a second key with the same name its own item', async () => {

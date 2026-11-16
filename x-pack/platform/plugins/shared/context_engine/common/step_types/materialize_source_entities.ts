@@ -73,10 +73,10 @@ export const materializeSourceEntitiesStepCommonDefinition: CommonStepDefinition
       {
         defaultMessage:
           'Reads the bindings from the source type-level items, then for each bound entity type ' +
-          'with at most 1,000 distinct keys writes one entity.<type> item per key, titled ' +
-          '"<name> (<key>)". The id is the one memory dreaming gives an entity of that name, and ' +
+          'with at most 1,000 distinct keys writes one entity item (entity.TYPE) per key, titled ' +
+          '"NAME (KEY)". The id is the one memory dreaming gives an entity of that name, and ' +
           'an item that already holds the key is reused, so sources and memories share items. ' +
-          'Writes only source.<source id>.* attributes, source.keys, the config attributes no ' +
+          'Writes only its source.SOURCE_ID.* attributes, source.keys, the config attributes no ' +
           'one else holds, one access pattern and the source reference, and sets the title only ' +
           'on create. Takes the source off the instances it no longer holds, deleting those only ' +
           'it cited. Makes no model call.',

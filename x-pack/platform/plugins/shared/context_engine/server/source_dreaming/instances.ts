@@ -6,6 +6,7 @@
  */
 
 import type { FieldValue } from '@elastic/elasticsearch/lib/api/types';
+import pMap from 'p-map';
 import {
   ENTITY_TYPE_PREFIX,
   MAX_DREAMING_ACCESS_PATTERNS,
@@ -26,6 +27,7 @@ import {
   SOURCE_KEY_FIELD_ATTRIBUTE,
   SOURCE_KEY_VALUES_ATTRIBUTE,
   SOURCE_KEYS_ATTRIBUTE,
+  SOURCE_NAMES_ATTRIBUTE,
   SOURCE_NAME_FIELD_ATTRIBUTE,
   SOURCE_TO_FIELD_ATTRIBUTE,
   SOURCE_TO_TYPE_ATTRIBUTE,
@@ -49,8 +51,11 @@ import { appendCommands, questionType } from './bindings';
 import {
   findSourceKis,
   keyAttributes,
+  namesAttribute,
   ownedAttributesOf,
+  preferredHolder,
   removeSourceKis,
+  SOURCE_WRITE_CONCURRENCY,
   sourceTag,
   stringsOf,
   writeSourceKi,
@@ -253,8 +258,9 @@ export const findByKeyValues = async (
         continue;
       }
       for (const key of stringsOf(latest.attributes?.[SOURCE_KEY_VALUES_ATTRIBUTE])) {
-        if (chunk.includes(key) && !byKey.has(key)) {
-          byKey.set(key, latest);
+        if (chunk.includes(key)) {
+          const held = byKey.get(key);
+          byKey.set(key, held ? preferredHolder(key, held, latest) : latest);
         }
       }
     }
@@ -328,6 +334,7 @@ export const mergeInstance = (
     Object.entries(stored).filter(
       ([key]) =>
         !key.startsWith(`source.${sourceId}.`) &&
+        key !== SOURCE_NAMES_ATTRIBUTE &&
         !(previouslyOwned.has(key) && !ownedByOthers.has(key))
     )
   );
@@ -348,13 +355,25 @@ export const mergeInstance = (
   const otherKeys = stringsOf(stored[SOURCE_KEYS_ATTRIBUTE]).filter(
     (value) => !value.startsWith(`${sourceId}:`)
   );
-  const otherPatterns = accessPatternsOf(current).filter(
-    ({ question_type: label }) => !label.endsWith(sourceTag(sourceId))
-  );
+  const storedPatterns = accessPatternsOf(current);
+  const isOwn = ({ question_type: label }: AccessPattern) => label.endsWith(sourceTag(sourceId));
+  const otherPatterns = storedPatterns.filter((existing) => !isOwn(existing));
+  const ownIndex = storedPatterns.findIndex(isOwn);
   const noSlot = pattern !== undefined && otherPatterns.length >= MAX_DREAMING_ACCESS_PATTERNS;
-  const patterns = pattern && !noSlot ? [...otherPatterns, pattern] : otherPatterns;
+  // The source's pattern keeps its place, so sources writing one instance in turn do not reorder
+  // its patterns (and rewrite it) on every run.
+  const patterns =
+    !pattern || noSlot
+      ? otherPatterns
+      : ownIndex === -1
+      ? [...otherPatterns, pattern]
+      : [...otherPatterns.slice(0, ownIndex), pattern, ...otherPatterns.slice(ownIndex)];
 
-  const title = current?.title ?? newTitle ?? instanceTitle(row);
+  // A title that is only the key carries no identity: a source that knows the name sets it.
+  const title =
+    current?.title !== undefined && (current.title !== row.key || row.name === undefined)
+      ? current.title
+      : newTitle ?? instanceTitle(row);
   const base =
     baseContent(current?.content) ??
     newBase ??
@@ -375,6 +394,11 @@ export const mergeInstance = (
         ...attributes,
         ...keyAttributes([...otherKeys, sourceKey(sourceId, row.key)]),
         [sourceInstanceAttribute(sourceId, 'key')]: row.key,
+        ...(row.name !== undefined && { [sourceInstanceAttribute(sourceId, 'name')]: row.name }),
+        ...namesAttribute({
+          ...attributes,
+          ...(row.name !== undefined && { [sourceInstanceAttribute(sourceId, 'name')]: row.name }),
+        }),
         ...(owned.length > 0 && { [sourceInstanceAttribute(sourceId, 'attributes')]: owned }),
         [SOURCE_BINDING_ATTRIBUTE]: SOURCE_INSTANCE_BINDING,
         ...accessPatternAttributes(patterns),
@@ -548,32 +572,45 @@ export const materializeSourceEntities = async (
     );
     const ids = new Map<string, string>();
     const takenNames = new Map<string, string>();
+    // Rows that share a name run in order (a second key of a name gets its own item); the rest
+    // run in parallel.
+    const byName = new Map<string, InstanceRow[]>();
     for (const row of rows) {
-      const { id, status, outcome } = await upsertInstance(
-        context,
-        {
-          sourceId,
-          sourceIndex,
-          binding,
-          row,
-          pattern: instancePattern(sourceQuery, sourceId, binding, row),
-        },
-        byKey.get(row.key),
-        takenNames
-      );
-      if (status === 'skipped') {
-        result.skipped.push({
-          item: `entity ${binding.type} ${row.key}`,
-          reason: `item '${id}' has restricted permissions or belongs to another key`,
-        });
-        continue;
-      }
-      ids.set(row.key, id);
-      written.add(id);
-      result[status] += 1;
-      result.conflicts += outcome?.conflicts ?? 0;
-      result.without_access_patterns += outcome?.noSlot ? 1 : 0;
+      const name = entityId(binding.type, row.name ?? row.key);
+      byName.set(name, [...(byName.get(name) ?? []), row]);
     }
+    await pMap(
+      [...byName.values()],
+      async (group) => {
+        for (const row of group) {
+          const { id, status, outcome } = await upsertInstance(
+            context,
+            {
+              sourceId,
+              sourceIndex,
+              binding,
+              row,
+              pattern: instancePattern(sourceQuery, sourceId, binding, row),
+            },
+            byKey.get(row.key),
+            takenNames
+          );
+          if (status === 'skipped') {
+            result.skipped.push({
+              item: `entity ${binding.type} ${row.key}`,
+              reason: `item '${id}' has restricted permissions or belongs to another key`,
+            });
+            continue;
+          }
+          ids.set(row.key, id);
+          written.add(id);
+          result[status] += 1;
+          result.conflicts += outcome?.conflicts ?? 0;
+          result.without_access_patterns += outcome?.noSlot ? 1 : 0;
+        }
+      },
+      { concurrency: SOURCE_WRITE_CONCURRENCY }
+    );
     idsByKey.set(binding.type, ids);
   }
 
@@ -597,25 +634,29 @@ export const materializeSourceEntities = async (
     )) as unknown as EsqlResponse;
     const fromIndex = response.columns.findIndex(({ name }) => name === binding.fromField);
     const toIndex = response.columns.findIndex(({ name }) => name === binding.toField);
-    for (const row of response.values) {
-      const fromId = fromIds.get(String(scalarOf(row[fromIndex])));
-      const toId = toIds.get(String(scalarOf(row[toIndex])));
-      if (!fromId || !toId || fromId === toId) {
-        continue;
-      }
-      const { id, status } = await writeRelationshipInstance(
-        context,
-        sourceId,
-        binding,
-        fromId,
-        toId
-      );
-      if (status === 'skipped') {
-        continue;
-      }
-      written.add(id);
-      result.relationships += status === 'unchanged' ? 0 : 1;
-    }
+    await pMap(
+      response.values,
+      async (row) => {
+        const fromId = fromIds.get(String(scalarOf(row[fromIndex])));
+        const toId = toIds.get(String(scalarOf(row[toIndex])));
+        if (!fromId || !toId || fromId === toId) {
+          return;
+        }
+        const { id, status } = await writeRelationshipInstance(
+          context,
+          sourceId,
+          binding,
+          fromId,
+          toId
+        );
+        if (status === 'skipped') {
+          return;
+        }
+        written.add(id);
+        result.relationships += status === 'unchanged' ? 0 : 1;
+      },
+      { concurrency: SOURCE_WRITE_CONCURRENCY }
+    );
   }
 
   if (written.size > 0 && context.dest.type !== 'data_stream') {

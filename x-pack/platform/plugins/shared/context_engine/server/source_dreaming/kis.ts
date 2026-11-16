@@ -7,10 +7,13 @@
 
 import type { ElasticsearchClient } from '@kbn/core/server';
 import { isResponseError } from '@kbn/es-errors';
+import pMap from 'p-map';
 import pRetry from 'p-retry';
 import type { AiIndexDest } from '../../common/http_api/ai_indices';
 import {
   isInstanceAttributeOf,
+  isSourceNameAttribute,
+  SOURCE_NAMES_ATTRIBUTE,
   keyOfSourceKey,
   SOURCE_ATTRIBUTE_FIELDS_ATTRIBUTE,
   SOURCE_FROM_FIELD_ATTRIBUTE,
@@ -54,6 +57,21 @@ import { typeItemId } from '../dreaming/ids';
 import { isVisibleInSpace } from '../dreaming/permissions';
 
 const PAGE_SIZE = 500;
+
+/** Writes one source run makes at a time: KI writes wait on the translog, not on each other. */
+export const SOURCE_WRITE_CONCURRENCY = 8;
+
+/** Makes the writes of a run searchable at once, instead of waiting for a refresh per write. */
+export const refreshDest = async (
+  esClient: ElasticsearchClient,
+  dest: AiIndexDest,
+  abortSignal?: AbortSignal
+): Promise<void> => {
+  await esClient.indices.refresh(
+    { index: dest.value, ignore_unavailable: true },
+    { signal: abortSignal }
+  );
+};
 const WRITE_CONFLICT_RETRIES = 3;
 
 /** The id of the item that describes an entity type as one source holds it. */
@@ -90,6 +108,30 @@ export const keyAttributes = (sourceKeys: readonly string[]): DreamedKiAttribute
         [SOURCE_KEY_VALUES_ATTRIBUTE]: [...new Set(sourceKeys.map(keyOfSourceKey))].sort(),
       }
     : {};
+
+/**
+ * Which of two instances holding one key a source writes to, so every source picks the same one:
+ * a named instance before one titled with the bare key, then the smaller id.
+ */
+export const preferredHolder = (key: string, a: DreamedKi, b: DreamedKi): DreamedKi => {
+  const bare = (ki: DreamedKi) => (ki.title === key ? 1 : 0);
+  if (bare(a) !== bare(b)) {
+    return bare(a) < bare(b) ? a : b;
+  }
+  return a.id <= b.id ? a : b;
+};
+
+/** The `source.names` of an instance: the names its sources hold, from their `source.<id>.name`. */
+export const namesAttribute = (attributes: DreamedKiAttributes): DreamedKiAttributes => {
+  const names = [
+    ...new Set(
+      Object.entries(attributes)
+        .filter(([key]) => isSourceNameAttribute(key))
+        .flatMap(([, value]) => stringsOf(value))
+    ),
+  ].sort();
+  return names.length > 0 ? { [SOURCE_NAMES_ATTRIBUTE]: names } : {};
+};
 
 /** The config attributes a source wrote on an instance, from its `source.<sourceId>.attributes`. */
 export const ownedAttributesOf = (ki: DreamedKi | undefined, sourceId: string): string[] =>
@@ -295,7 +337,8 @@ export const withoutSource = (ki: DreamedKi, sourceId: string): DreamedKi => {
         !isInstanceAttributeOf(key, sourceId) &&
         !owned.has(key) &&
         key !== SOURCE_KEYS_ATTRIBUTE &&
-        key !== SOURCE_KEY_VALUES_ATTRIBUTE
+        key !== SOURCE_KEY_VALUES_ATTRIBUTE &&
+        key !== SOURCE_NAMES_ATTRIBUTE
     )
   );
   const binding = ki.attributes?.[SOURCE_BINDING_ATTRIBUTE];
@@ -306,6 +349,7 @@ export const withoutSource = (ki: DreamedKi, sourceId: string): DreamedKi => {
     attributes: {
       ...attributes,
       ...keyAttributes(otherKeys),
+      ...namesAttribute(attributes),
       ...(sourcesLeft && binding !== undefined && { [SOURCE_BINDING_ATTRIBUTE]: binding }),
       ...accessPatternAttributes(patterns),
     },
@@ -330,39 +374,50 @@ export const removeSourceKis = async (
   const { esClient, aiIndexId, dest, writer, spaceId, sourceId, keep, abortSignal } = context;
   const result: RemoveSourceKisResult = { deleted: 0, updated: 0, skipped: [] };
   const cited = kis ?? (await findSourceKis({ esClient, dest, sourceId, abortSignal }));
-  for (const ki of cited) {
-    if (keep?.has(ki.id)) {
-      continue;
-    }
-    if (!isVisibleInSpace(ki.permissions, spaceId) || hasRestrictedPermissions(ki)) {
-      result.skipped.push({ item: ki.id, reason: 'it has restricted permissions' });
-      continue;
-    }
-    if (citesOthers(ki, sourceId)) {
-      const written = await writeSourceKi(context, ki.id, (current) =>
-        withoutSource(current ?? ki, sourceId)
-      );
-      if (written === 'updated') {
-        result.updated += 1;
+  // Each removal waits for no refresh; the dest is refreshed once at the end.
+  await pMap(
+    cited,
+    async (ki) => {
+      if (keep?.has(ki.id)) {
+        return;
       }
-      continue;
-    }
-    try {
-      await softDeleteKi(esClient, {
-        aiIndexId,
-        dest,
-        kiId: ki.id,
-        writer,
-        deleteLinkedRelationships: true,
-        refresh: true,
-        abortSignal,
-      });
-      result.deleted += 1;
-    } catch (error) {
-      if (!(error instanceof KiNotFoundError)) {
-        throw error;
+      if (!isVisibleInSpace(ki.permissions, spaceId) || hasRestrictedPermissions(ki)) {
+        result.skipped.push({ item: ki.id, reason: 'it has restricted permissions' });
+        return;
       }
-    }
+      if (citesOthers(ki, sourceId)) {
+        const written = await writeSourceKi(
+          context,
+          ki.id,
+          (current) => withoutSource(current ?? ki, sourceId),
+          { refresh: false }
+        );
+        if (written === 'updated') {
+          result.updated += 1;
+        }
+        return;
+      }
+      try {
+        await softDeleteKi(esClient, {
+          aiIndexId,
+          dest,
+          kiId: ki.id,
+          writer,
+          deleteLinkedRelationships: true,
+          refresh: false,
+          abortSignal,
+        });
+        result.deleted += 1;
+      } catch (error) {
+        if (!(error instanceof KiNotFoundError)) {
+          throw error;
+        }
+      }
+    },
+    { concurrency: SOURCE_WRITE_CONCURRENCY }
+  );
+  if (result.deleted + result.updated > 0) {
+    await refreshDest(esClient, dest, abortSignal);
   }
   return result;
 };

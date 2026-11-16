@@ -104,6 +104,7 @@ const createEsClient = (stored: Record<string, Doc>) => ({
     stored[id] = mergeKiDoc(stored[id], doc) as Doc;
     return { result: 'updated' };
   }),
+  indices: { refresh: jest.fn(async () => ({})) },
 });
 
 describe('getApplySourceChangesStepDefinition', () => {

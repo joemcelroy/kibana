@@ -78,7 +78,7 @@ export const applySourceFactsStepCommonDefinition: CommonStepDefinition<
       {
         defaultMessage:
           'Takes the matches of this run, or of the last run when this one did not match, and ' +
-          'writes one fact.<type> item per match: its query as the access pattern (run through ' +
+          'writes one fact item (fact.TYPE) per match: its query as the access pattern (run through ' +
           'the ES|QL verifiers) and the value it returns now. Removes the facts of queries no ' +
           'longer matched. Makes no model call.',
       }

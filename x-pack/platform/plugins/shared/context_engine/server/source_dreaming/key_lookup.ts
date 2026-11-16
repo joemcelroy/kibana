@@ -8,17 +8,22 @@
 import type { ElasticsearchClient } from '@kbn/core/server';
 import { ENTITY_TYPE_PREFIX } from '../../common/dreaming';
 import type { AiIndexDest } from '../../common/http_api/ai_indices';
-import { isSourceTypeItem, SOURCE_KEY_VALUES_ATTRIBUTE } from '../../common/source_dreaming';
+import {
+  isSourceTypeItem,
+  SOURCE_KEY_VALUES_ATTRIBUTE,
+  SOURCE_NAMES_ATTRIBUTE,
+} from '../../common/source_dreaming';
 import { isKiDeleted } from '../ai_indices/ki_revision';
 import type { DreamedKi } from '../dreaming/dreamed_ki';
-import { stringsOf } from './kis';
+import { preferredHolder, stringsOf } from './kis';
 
 /** The lookup key of an entity type and a source key. */
 export const typedKey = (type: string, key: string): string => `${type}\u0000${key}`;
 
 /**
- * The ids of the instances a source holds for each `(type, key)`, by {@link typedKey}: an entity
- * whose name is a key a source holds lands on that source's instance.
+ * The ids of the instances sources hold for each `(type, key or name)`, by {@link typedKey}: an
+ * entity whose name is a key or a name a source holds lands on that source's instance, whatever its
+ * id (an instance a source created from a key alone keeps its key-based id once named).
  */
 export const findInstanceIdsByKey = async ({
   esClient,
@@ -31,9 +36,9 @@ export const findInstanceIdsByKey = async ({
   wanted: ReadonlyArray<{ type: string; key: string }>;
   abortSignal?: AbortSignal;
 }): Promise<Map<string, string>> => {
-  const found = new Map<string, string>();
+  const found = new Map<string, DreamedKi>();
   if (wanted.length === 0) {
-    return found;
+    return new Map();
   }
   const keys = new Set(wanted.map(({ key }) => key));
   const wantedKeys = new Set(wanted.map(({ type, key }) => typedKey(type, key)));
@@ -57,7 +62,15 @@ export const findInstanceIdsByKey = async ({
                   type: [...new Set(wanted.map(({ type }) => `${ENTITY_TYPE_PREFIX}${type}`))],
                 },
               },
-              { terms: { [`attributes.${SOURCE_KEY_VALUES_ATTRIBUTE}`]: [...keys] } },
+              {
+                bool: {
+                  should: [
+                    { terms: { [`attributes.${SOURCE_KEY_VALUES_ATTRIBUTE}`]: [...keys] } },
+                    { terms: { [`attributes.${SOURCE_NAMES_ATTRIBUTE}`]: [...keys] } },
+                  ],
+                  minimum_should_match: 1,
+                },
+              },
             ],
           },
         },
@@ -66,7 +79,7 @@ export const findInstanceIdsByKey = async ({
     );
   } catch (error) {
     if ((error as { statusCode?: number }).statusCode === 404) {
-      return found;
+      return new Map();
     }
     throw error;
   }
@@ -76,12 +89,17 @@ export const findInstanceIdsByKey = async ({
       continue;
     }
     const type = latest.type.slice(ENTITY_TYPE_PREFIX.length);
-    for (const key of stringsOf(latest.attributes?.[SOURCE_KEY_VALUES_ATTRIBUTE])) {
+    // A key a source holds, or a name it holds: "C-1042" and "Acme Corp" both find Acme Corp (C-1042).
+    for (const key of new Set([
+      ...stringsOf(latest.attributes?.[SOURCE_KEY_VALUES_ATTRIBUTE]),
+      ...stringsOf(latest.attributes?.[SOURCE_NAMES_ATTRIBUTE]),
+    ])) {
       const lookup = typedKey(type, key);
-      if (wantedKeys.has(lookup) && !found.has(lookup)) {
-        found.set(lookup, latest.id);
+      if (wantedKeys.has(lookup)) {
+        const held = found.get(lookup);
+        found.set(lookup, held ? preferredHolder(key, held, latest) : latest);
       }
     }
   }
-  return found;
+  return new Map([...found].map(([lookup, ki]) => [lookup, ki.id]));
 };

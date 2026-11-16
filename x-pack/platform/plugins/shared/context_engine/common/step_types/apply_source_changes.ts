@@ -69,7 +69,7 @@ export const applySourceChangesStepCommonDefinition: CommonStepDefinition<
       'xpack.contextEngine.workflows.steps.applySourceChanges.documentation.details',
       {
         defaultMessage:
-          'Writes one entity.<type> item per bound entity type and one memory.relationship item ' +
+          'Writes one entity item (entity.TYPE) per bound entity type and one memory.relationship item ' +
           'per bound relationship type, each citing the source with a derived_from source:// ' +
           'reference and carrying its access patterns. Deletes the items the source wrote ' +
           'before that are no longer bound. Leaves alone an item with restricted permissions, ' +

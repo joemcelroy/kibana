@@ -83,15 +83,18 @@ describe('CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW', () => {
     });
   });
 
-  it('names the instance after its AI index and source, and keys its concurrency to both', () => {
+  it('names the instance after its source, and queues it behind the other sources of its AI index', () => {
     const workflow = render();
 
     expect(workflow.name).toBe('Source dreaming: support-cases (fedcba9876543210)');
     expect(workflow.settings.concurrency).toEqual({
-      key: 'context-engine-source-dreaming-support-cases-0123456789abcdef-fedcba9876543210',
-      strategy: 'drop',
+      key: 'context-engine-source-dreaming-support-cases-0123456789abcdef',
+      strategy: 'queue',
       max: 1,
     });
+    expect(render({ sourceId: '0000000000000000' }).settings.concurrency.key).toBe(
+      workflow.settings.concurrency.key
+    );
   });
 
   it('runs on the dreaming schedule and on demand, and starts disabled', () => {

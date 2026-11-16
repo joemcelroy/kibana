@@ -210,13 +210,13 @@ export interface ContextEngineSourceDreamingWorkflowTemplateValues
 export const CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW = {
   id: CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID,
   pluginId: 'contextEngine',
-  version: 3,
+  version: 4,
   billable: false,
   yamlTemplate: (values) =>
     renderJsonTemplate(SOURCE_DREAMING_ESQL_YAML, {
       __NAME__: `Source dreaming: ${values.aiIndexId} (${values.sourceId})`,
       __AI_INDEX_ID__: values.aiIndexId,
-      __CONCURRENCY_KEY__: `context-engine-source-dreaming-${values.instanceKey}-${values.sourceId}`,
+      __CONCURRENCY_KEY__: `context-engine-source-dreaming-${values.instanceKey}`,
       __SOURCE_ID__: values.sourceId,
       __SOURCE_QUERY__: values.sourceValue,
       __INTERVAL_MINUTES__: values.intervalMinutes,
@@ -249,13 +249,13 @@ export interface ContextEngineSourceDreamingDriveWorkflowTemplateValues
 export const CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_WORKFLOW = {
   id: CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_WORKFLOW_ID,
   pluginId: 'contextEngine',
-  version: 1,
+  version: 2,
   billable: false,
   yamlTemplate: (values) =>
     renderJsonTemplate(SOURCE_DREAMING_DRIVE_YAML, {
       __NAME__: `Source dreaming: ${values.aiIndexId} (${values.sourceId})`,
       __AI_INDEX_ID__: values.aiIndexId,
-      __CONCURRENCY_KEY__: `context-engine-source-dreaming-${values.instanceKey}-${values.sourceId}`,
+      __CONCURRENCY_KEY__: `context-engine-source-dreaming-${values.instanceKey}`,
       __SOURCE_ID__: values.sourceId,
       __DRIVE_CONNECTOR_ID__: values.sourceValue,
       __INTERVAL_MINUTES__: values.intervalMinutes,

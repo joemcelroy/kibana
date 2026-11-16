@@ -73,6 +73,7 @@ const createEsClient = (stored: Record<string, Doc>, value: { current: number })
     stored[id] = mergeKiDoc(stored[id], doc) as Doc;
     return { result: 'updated' };
   }),
+  indices: { refresh: jest.fn(async () => ({})) },
   esql: {
     query: jest.fn(async () => ({ columns: [{ name: 'open' }], values: [[value.current]] })),
   },

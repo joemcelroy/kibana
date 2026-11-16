@@ -84,6 +84,14 @@ describe('CONTEXT_ENGINE_SOURCE_DREAMING_DRIVE_WORKFLOW', () => {
     });
   });
 
+  it('shares the queue of the other source workflows of its AI index', () => {
+    expect(workflow.settings.concurrency).toEqual({
+      key: 'context-engine-source-dreaming-support-cases-0123456789abcdef',
+      strategy: 'queue',
+      max: 1,
+    });
+  });
+
   it('makes its only model call when the config changed, and counts it', () => {
     expect(collect(steps, 'ai.prompt').map(({ name }) => name)).toEqual(['map']);
     const mapping = getStep('mapping');

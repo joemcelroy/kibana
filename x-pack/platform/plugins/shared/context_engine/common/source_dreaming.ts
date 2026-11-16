@@ -36,8 +36,14 @@ export const SOURCE_KEYS_ATTRIBUTE = 'source.keys';
 /** On an instance: its keys without the source, so another source or a memory can match one. */
 export const SOURCE_KEY_VALUES_ATTRIBUTE = 'source.key_values';
 
+/** On an instance: the names its sources hold for it, so a memory naming it can find it. */
+export const SOURCE_NAMES_ATTRIBUTE = 'source.names';
+
 /** What one source owns on an instance it shares with other sources and with memories. */
-export type SourceInstanceAttribute = 'key' | 'attributes';
+export type SourceInstanceAttribute = 'key' | 'name' | 'attributes';
+
+/** Whether an attribute key is a `source.<sourceId>.name`. */
+export const isSourceNameAttribute = (key: string): boolean => /^source\.[^.]+\.name$/.test(key);
 
 /** An attribute one source owns on an instance: `source.<sourceId>.<name>`. */
 export const sourceInstanceAttribute = (sourceId: string, name: SourceInstanceAttribute): string =>
