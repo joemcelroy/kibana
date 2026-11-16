@@ -28,8 +28,17 @@ const CANCELLED_RUN_RETRY_MS = 1000;
 const isRunInProgressError = (error: unknown): boolean =>
   error instanceof Error && error.message.includes('running executions');
 
-/** The id of a source: a hash of its type and value. */
-export const sourceIdOf = ({ type, value }: AiIndexSource): string => shortHash(type, value);
+/**
+ * The id of one source of an AI index: a hash of the space, the AI index id, and the source's
+ * type and value. AI index ids are unique only within a space, and AI indices in different spaces
+ * or with different ids can share a backing index and a source query, so all four are in it: each
+ * AI index then writes, and removes, only its own type-level items.
+ */
+export const sourceIdOf = (
+  aiIndexId: string,
+  spaceId: string,
+  { type, value }: AiIndexSource
+): string => shortHash(spaceId, aiIndexId, type, value);
 
 /** The managed workflow id suffix of one source of an AI index. */
 export const sourceWorkflowIdSuffixFor = (
@@ -52,7 +61,8 @@ export const sourceDreamingWorkflowIdFor = (
 
 /** The sources of an AI index that source dreaming binds: its ES|QL ones, by id. */
 export const dreamedSourcesOf = (
-  aiIndex: AiIndexItem | undefined
+  aiIndex: AiIndexItem | undefined,
+  spaceId: string
 ): Map<string, AiIndexSource & { type: 'esql' }> => {
   if (!aiIndex?.dreaming || !shouldDream(aiIndex)) {
     return new Map();
@@ -63,7 +73,7 @@ export const dreamedSourcesOf = (
   return new Map(
     aiIndex.sources
       .filter((source): source is AiIndexSource & { type: 'esql' } => source.type === 'esql')
-      .map((source) => [sourceIdOf(source), source])
+      .map((source) => [sourceIdOf(aiIndex.id, spaceId, source), source])
   );
 };
 
@@ -78,7 +88,7 @@ export const sourceDreamingTemplateValuesFor = (
   }
   return {
     ...dreamingTemplateValuesFor(aiIndex, aiIndex.dreaming, spaceId),
-    sourceId: sourceIdOf(source),
+    sourceId: sourceIdOf(aiIndex.id, spaceId, source),
     sourceType: 'esql',
     sourceValue: source.value,
   };
@@ -196,11 +206,11 @@ export const createSourceDreamingScheduleService = ({
   return {
     async reconcile({ aiIndex, previous, spaceId, request }) {
       const { id: aiIndexId } = aiIndex;
-      const wanted = dreamedSourcesOf(aiIndex);
+      const wanted = dreamedSourcesOf(aiIndex, spaceId);
       const before = new Map(
         (previous?.sources ?? [])
           .filter(({ type }) => type === 'esql')
-          .map((source) => [sourceIdOf(source), source])
+          .map((source) => [sourceIdOf(aiIndexId, spaceId, source), source])
       );
       for (const sourceId of before.keys()) {
         if (!wanted.has(sourceId)) {
@@ -246,7 +256,9 @@ export const createSourceDreamingScheduleService = ({
     async remove({ previous, spaceId, request }) {
       for (const source of previous.sources) {
         if (source.type === 'esql') {
-          await removeSource(previous, sourceIdOf(source), spaceId, request, { detach: false });
+          await removeSource(previous, sourceIdOf(previous.id, spaceId, source), spaceId, request, {
+            detach: false,
+          });
         }
       }
     },

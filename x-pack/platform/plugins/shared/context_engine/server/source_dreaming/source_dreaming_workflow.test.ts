@@ -90,7 +90,7 @@ describe('the source dreaming workflow', () => {
   it('is rendered with the source and the AI index dreaming config', () => {
     expect(workflow.consts).toEqual({
       ai_index_id: 'support',
-      source_id: sourceIdOf(SOURCE),
+      source_id: sourceIdOf('support', SPACE, SOURCE),
       source_query: SOURCE.value,
       connector_id: '',
       instructions: '',
@@ -151,7 +151,7 @@ describe('the source dreaming workflow', () => {
     expect(
       isDreamingAutomation({
         type: 'workflow',
-        value: sourceDreamingWorkflowIdFor('support', SPACE, sourceIdOf(SOURCE)),
+        value: sourceDreamingWorkflowIdFor('support', SPACE, sourceIdOf('support', SPACE, SOURCE)),
       })
     ).toBe(true);
   });
