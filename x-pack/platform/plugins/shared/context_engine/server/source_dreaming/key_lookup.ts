@@ -25,7 +25,7 @@ export const typedKey = (type: string, key: string): string => `${type}\u0000${k
  * entity whose name is a key or a name a source holds lands on that source's instance, whatever its
  * id (an instance a source created from a key alone keeps its key-based id once named).
  */
-export const findInstanceIdsByKey = async ({
+const findInstancesByKey = async ({
   esClient,
   dest,
   wanted,
@@ -35,7 +35,7 @@ export const findInstanceIdsByKey = async ({
   dest: AiIndexDest;
   wanted: ReadonlyArray<{ type: string; key: string }>;
   abortSignal?: AbortSignal;
-}): Promise<Map<string, string>> => {
+}): Promise<Map<string, DreamedKi>> => {
   const found = new Map<string, DreamedKi>();
   if (wanted.length === 0) {
     return new Map();
@@ -101,5 +101,60 @@ export const findInstanceIdsByKey = async ({
       }
     }
   }
-  return new Map([...found].map(([lookup, ki]) => [lookup, ki.id]));
+  return found;
+};
+
+/** The ids of the instances sources hold for each `(type, key or name)`, by {@link typedKey}. */
+export const findInstanceIdsByKey = async (
+  params: Parameters<typeof findInstancesByKey>[0]
+): Promise<Map<string, string>> =>
+  new Map([...(await findInstancesByKey(params))].map(([lookup, ki]) => [lookup, ki.id]));
+
+/** Words of a title that look like keys: three characters or more, with a digit, such as `C-1031`. */
+export const keyLikeWords = (title: string): string[] =>
+  title
+    .split(/\s+/)
+    .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    .filter((word) => word.length >= 3 && /\d/.test(word));
+
+/** An instance a new entity lands on: its id, and its title, which the entity keeps. */
+export interface MatchedInstance {
+  id: string;
+  title: string;
+}
+
+/**
+ * The instance each new entity lands on, by `typedKey(type, title)`: one whose key or name is the
+ * whole title, else one whose key is a word of it ("Customer C-1031" finds C-1031).
+ */
+export const findInstancesForEntities = async ({
+  esClient,
+  dest,
+  entities,
+  abortSignal,
+}: {
+  esClient: ElasticsearchClient;
+  dest: AiIndexDest;
+  entities: ReadonlyArray<{ type: string; title: string }>;
+  abortSignal?: AbortSignal;
+}): Promise<Map<string, MatchedInstance>> => {
+  const candidatesOf = ({ title }: { title: string }) => [title, ...keyLikeWords(title)];
+  const found = await findInstancesByKey({
+    esClient,
+    dest,
+    wanted: entities.flatMap((entity) =>
+      candidatesOf(entity).map((key) => ({ type: entity.type, key }))
+    ),
+    abortSignal,
+  });
+  const matched = new Map<string, MatchedInstance>();
+  for (const entity of entities) {
+    const ki = candidatesOf(entity)
+      .map((key) => found.get(typedKey(entity.type, key)))
+      .find(Boolean);
+    if (ki) {
+      matched.set(typedKey(entity.type, entity.title), { id: ki.id, title: ki.title });
+    }
+  }
+  return matched;
 };

@@ -185,15 +185,17 @@ describe('resolveChangeSet', () => {
         { ref: 'new:2', type: 'team', title: 'C-1042', source_memory_ids: ['m-1'] },
       ],
     });
-    const instanceIdsByKey = new Map([['person\u0000C-1042', 'entity-person--acme-corp']]);
+    const instancesByTitle = new Map([
+      ['person\u0000C-1042', { id: 'entity-person--acme-corp', title: 'Acme Corp (C-1042)' }],
+    ]);
 
-    const [person, team] = resolveChangeSet(entities, context({ instanceIdsByKey })).operations;
+    const [person, team] = resolveChangeSet(entities, context({ instancesByTitle })).operations;
     const [restricted] = resolveChangeSet(
       entities,
-      context({ instanceIdsByKey, memoryPermissions: new Map([['m-1', teamA]]) })
+      context({ instancesByTitle, memoryPermissions: new Map([['m-1', teamA]]) })
     ).operations;
 
-    expect(person).toMatchObject({ id: 'entity-person--acme-corp', title: 'C-1042' });
+    expect(person).toMatchObject({ id: 'entity-person--acme-corp', title: 'Acme Corp (C-1042)' });
     expect(team).toMatchObject({ id: 'entity-team--c-1042' });
     expect(restricted).toMatchObject({ id: `entity-person--c-1042--${audienceKeyOf([teamA])}` });
   });

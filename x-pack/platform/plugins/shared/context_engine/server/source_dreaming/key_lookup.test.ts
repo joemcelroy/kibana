@@ -6,7 +6,12 @@
  */
 
 import type { ElasticsearchClient } from '@kbn/core/server';
-import { findInstanceIdsByKey, typedKey } from './key_lookup';
+import {
+  findInstanceIdsByKey,
+  findInstancesForEntities,
+  keyLikeWords,
+  typedKey,
+} from './key_lookup';
 
 const dest = { type: 'index' as const, value: 'ai-index-idx-shop' };
 
@@ -69,5 +74,42 @@ describe('findInstanceIdsByKey', () => {
       })
     ).toEqual(new Map());
     expect(search).not.toHaveBeenCalled();
+  });
+
+  it('finds the instance a title names by a key word, keeping the instance title', async () => {
+    const search = jest.fn().mockResolvedValue({
+      hits: {
+        hits: [
+          hit({
+            id: 'entity-customer--c-1031',
+            type: 'entity.customer',
+            title: 'Tyrell Group (C-1031)',
+            attributes: { 'source.key_values': ['C-1031'], 'source.binding': 'instance' },
+          }),
+        ],
+      },
+    });
+
+    const found = await findInstancesForEntities({
+      esClient: { search } as unknown as ElasticsearchClient,
+      dest,
+      entities: [
+        { type: 'customer', title: 'Customer C-1031' },
+        { type: 'customer', title: 'Customer 2026 review' },
+      ],
+    });
+
+    expect(found).toEqual(
+      new Map([
+        [
+          typedKey('customer', 'Customer C-1031'),
+          { id: 'entity-customer--c-1031', title: 'Tyrell Group (C-1031)' },
+        ],
+      ])
+    );
+    expect(keyLikeWords('Customer (C-1031), with ID 42 and order #O-50007.')).toEqual([
+      'C-1031',
+      'O-50007',
+    ]);
   });
 });

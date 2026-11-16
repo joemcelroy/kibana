@@ -51,10 +51,11 @@ export interface ResolveContext {
   /** The permissions of each memory the model was shown, which key new entities by audience. */
   memoryPermissions: ReadonlyMap<string, KiPermissions | undefined>;
   /**
-   * The ids of the instances sources hold, by `<type>\u0000<key>`: a new entity whose title is a key
-   * a source holds lands on that instance (open memories only; restricted ones key by audience).
+   * The instances sources hold, by `<type>\u0000<title>` of a new entity whose title names one by a
+   * key or name: the entity lands on that instance and keeps its title (open memories only;
+   * restricted ones key by audience).
    */
-  instanceIdsByKey?: ReadonlyMap<string, string>;
+  instancesByTitle?: ReadonlyMap<string, { id: string; title: string }>;
 }
 
 export interface UpsertEntityOperation {
@@ -120,7 +121,7 @@ export const resolveChangeSet = (
     memories,
     existing,
     memoryPermissions,
-    instanceIdsByKey,
+    instancesByTitle,
   }: ResolveContext
 ): ResolvedChangeSet => {
   const operations: DreamingOperation[] = [];
@@ -207,12 +208,12 @@ export const resolveChangeSet = (
       const keyed =
         current || audience !== undefined
           ? undefined
-          : instanceIdsByKey?.get(`${type}\u0000${title}`);
+          : instancesByTitle?.get(`${type}\u0000${title}`);
       operations.push({
         op: 'upsert_entity',
-        id: current?.id ?? keyed ?? entityId(type, title, audience),
+        id: current?.id ?? keyed?.id ?? entityId(type, title, audience),
         type,
-        title,
+        title: keyed?.title ?? title,
         ...(entity.description !== undefined && { description: entity.description }),
         ...(entity.content !== undefined && { content: entity.content }),
         attributes,

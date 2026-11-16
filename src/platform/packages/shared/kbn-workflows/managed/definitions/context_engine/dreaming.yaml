@@ -215,6 +215,15 @@ steps:
                   must_not:
                     - term:
                         attributes.source.binding: type
+                    # A source's instances that no memory touched: memory dreaming reaches them by key or
+                    # name instead, so the prompt does not grow with the rows of the sources.
+                    - bool:
+                        filter:
+                          - term:
+                              attributes.source.binding: instance
+                        must_not:
+                          - exists:
+                              field: attributes.memory.number_of_occurrences
                   should:
                     - prefix:
                         type: 'fact.'

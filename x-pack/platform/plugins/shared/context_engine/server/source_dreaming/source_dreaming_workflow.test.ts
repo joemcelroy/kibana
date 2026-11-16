@@ -11,9 +11,13 @@ import {
   CONTEXT_ENGINE_RELATIONSHIPS_WORKFLOW,
   CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW,
 } from '@kbn/workflows/managed';
-import { isDreamingAutomation } from '../../common/dreaming';
+import { isDreamingAutomation, OCCURRENCES_ATTRIBUTE } from '../../common/dreaming';
 import type { AiIndexItem } from '../../common/http_api/ai_indices';
-import { SOURCE_BINDING_ATTRIBUTE, SOURCE_TYPE_BINDING } from '../../common/source_dreaming';
+import {
+  SOURCE_BINDING_ATTRIBUTE,
+  SOURCE_INSTANCE_BINDING,
+  SOURCE_TYPE_BINDING,
+} from '../../common/source_dreaming';
 import {
   APPLY_SOURCE_CHANGES_STEP_ID,
   applySourceChangesInputSchema,
@@ -194,6 +198,15 @@ describe.each([
   it.each(reads)("leaves the sources' type-level items out of %s", (name) => {
     expect(getStep(dreamingSteps, name).with?.query?.bool?.must_not).toContainEqual({
       term: { [`attributes.${SOURCE_BINDING_ATTRIBUTE}`]: SOURCE_TYPE_BINDING },
+    });
+  });
+
+  it.each(reads)("leaves out of %s the sources' instances no memory touched", (name) => {
+    expect(getStep(dreamingSteps, name).with?.query?.bool?.must_not).toContainEqual({
+      bool: {
+        filter: [{ term: { [`attributes.${SOURCE_BINDING_ATTRIBUTE}`]: SOURCE_INSTANCE_BINDING } }],
+        must_not: [{ exists: { field: `attributes.${OCCURRENCES_ATTRIBUTE}` } }],
+      },
     });
   });
 });
