@@ -10,6 +10,7 @@ import { isResponseError } from '@kbn/es-errors';
 import pMap from 'p-map';
 import pRetry from 'p-retry';
 import type { AiIndexDest } from '../../common/http_api/ai_indices';
+import { RELATIONSHIP_KI_TYPE } from '../../common/dreaming';
 import {
   isInstanceAttributeOf,
   isSourceNameAttribute,
@@ -374,48 +375,73 @@ export const removeSourceKis = async (
   const { esClient, aiIndexId, dest, writer, spaceId, sourceId, keep, abortSignal } = context;
   const result: RemoveSourceKisResult = { deleted: 0, updated: 0, skipped: [] };
   const cited = kis ?? (await findSourceKis({ esClient, dest, sourceId, abortSignal }));
-  // Each removal waits for no refresh; the dest is refreshed once at the end.
-  await pMap(
-    cited,
-    async (ki) => {
-      if (keep?.has(ki.id)) {
-        return;
+  const removeOne = async (ki: DreamedKi) => {
+    if (keep?.has(ki.id)) {
+      return;
+    }
+    if (!isVisibleInSpace(ki.permissions, spaceId) || hasRestrictedPermissions(ki)) {
+      result.skipped.push({ item: ki.id, reason: 'it has restricted permissions' });
+      return;
+    }
+    if (citesOthers(ki, sourceId)) {
+      const written = await writeSourceKi(
+        context,
+        ki.id,
+        (current) => withoutSource(current ?? ki, sourceId),
+        { refresh: false }
+      );
+      if (written === 'updated') {
+        result.updated += 1;
       }
-      if (!isVisibleInSpace(ki.permissions, spaceId) || hasRestrictedPermissions(ki)) {
-        result.skipped.push({ item: ki.id, reason: 'it has restricted permissions' });
-        return;
-      }
-      if (citesOthers(ki, sourceId)) {
-        const written = await writeSourceKi(
-          context,
-          ki.id,
-          (current) => withoutSource(current ?? ki, sourceId),
-          { refresh: false }
-        );
-        if (written === 'updated') {
-          result.updated += 1;
+      return;
+    }
+    try {
+      // Deleting an entity also deletes the relationships linking it, which this removal may be
+      // deleting at the same time: on a conflict, read it again (a deleted item is left alone).
+      await pRetry(
+        () =>
+          softDeleteKi(esClient, {
+            aiIndexId,
+            dest,
+            kiId: ki.id,
+            writer,
+            deleteLinkedRelationships: true,
+            refresh: false,
+            abortSignal,
+          }),
+        {
+          retries: WRITE_CONFLICT_RETRIES,
+          // Long enough for a refresh to make the conflicting write visible.
+          minTimeout: 500,
+          onFailedAttempt: (error) => {
+            if (!(error instanceof KiConflictError)) {
+              throw error;
+            }
+          },
         }
-        return;
+      );
+      result.deleted += 1;
+    } catch (error) {
+      if (!(error instanceof KiNotFoundError)) {
+        throw error;
       }
-      try {
-        await softDeleteKi(esClient, {
-          aiIndexId,
-          dest,
-          kiId: ki.id,
-          writer,
-          deleteLinkedRelationships: true,
-          refresh: false,
-          abortSignal,
-        });
-        result.deleted += 1;
-      } catch (error) {
-        if (!(error instanceof KiNotFoundError)) {
-          throw error;
-        }
-      }
-    },
-    { concurrency: SOURCE_WRITE_CONCURRENCY }
-  );
+    }
+  };
+
+  // Each removal waits for no refresh. Relationships go first, then a refresh, then the items they
+  // link: deleting an item deletes the relationships linking it, which would otherwise race the
+  // removal of those same relationships (reads go through search, which is not real-time).
+  const isRelationship = ({ type }: DreamedKi) => type === RELATIONSHIP_KI_TYPE;
+  const relationshipsFirst = [
+    cited.filter(isRelationship),
+    cited.filter((ki) => !isRelationship(ki)),
+  ];
+  for (const [index, batch] of relationshipsFirst.entries()) {
+    if (index > 0 && batch.length > 0 && result.deleted + result.updated > 0) {
+      await refreshDest(esClient, dest, abortSignal);
+    }
+    await pMap(batch, removeOne, { concurrency: SOURCE_WRITE_CONCURRENCY });
+  }
   if (result.deleted + result.updated > 0) {
     await refreshDest(esClient, dest, abortSignal);
   }
