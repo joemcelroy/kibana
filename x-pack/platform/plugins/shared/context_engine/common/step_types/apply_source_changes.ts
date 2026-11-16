@@ -40,12 +40,6 @@ export const applySourceChangesOutputSchema = lazySchema(() =>
     deleted: z.number(),
     unchanged: z.number(),
     skipped: rejectedSchema,
-    without_access_patterns: z
-      .array(z.string())
-      .max(500)
-      .describe(
-        'Items this source contributes to that had no access-pattern slot left for it: other sources filled them'
-      ),
   })
 );
 
@@ -75,14 +69,11 @@ export const applySourceChangesStepCommonDefinition: CommonStepDefinition<
       'xpack.contextEngine.workflows.steps.applySourceChanges.documentation.details',
       {
         defaultMessage:
-          "Writes this source's parts on one entity.<type> item per bound entity type and one " +
-          'memory.relationship item per bound relationship type and pair of entity types. The ' +
-          'items are shared by every source that binds the same types: each source owns its ' +
-          'source.<source id>.* attributes, its derived_from source:// reference, its section of ' +
-          'the content and its tagged access patterns, and the access-pattern slots are shared ' +
-          "(each source's key lookup first). Takes the source's parts off the items it no " +
-          'longer binds, deleting an item no source is left on. Leaves alone an item with ' +
-          'restricted permissions, and writes nothing when an item already holds what it would write.',
+          'Writes one entity.<type> item per bound entity type and one memory.relationship item ' +
+          'per bound relationship type, each citing the source with a derived_from source:// ' +
+          'reference and carrying its access patterns. Deletes the items the source wrote ' +
+          'before that are no longer bound. Leaves alone an item with restricted permissions, ' +
+          'and writes nothing when an item already holds what it would write.',
       }
     ),
   },
