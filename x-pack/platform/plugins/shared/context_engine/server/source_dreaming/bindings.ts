@@ -32,6 +32,7 @@ import {
   SOURCE_QUERY_TIMEOUT_MS,
   type ProfileValue,
 } from './profile';
+import { sourceTag } from './kis';
 
 export interface Rejected {
   item: string;
@@ -71,7 +72,7 @@ export const paramName = (name: string): string =>
 
 /** Labels a pattern with its source, so patterns from several sources on one item stay apart. */
 export const questionType = (label: string, sourceId: string): string =>
-  `${label} [source ${sourceId}]`;
+  `${label} ${sourceTag(sourceId)}`;
 
 interface PatternDraft {
   label: string;

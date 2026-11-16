@@ -16,6 +16,7 @@ import {
   relationshipId,
   relationshipKey,
   slugify,
+  typeItemId,
 } from './ids';
 
 describe('dreaming ids', () => {
@@ -32,6 +33,16 @@ describe('dreaming ids', () => {
     expect(slugify('Acme Corp.')).toBe('acme-corp');
     expect(slugify('  Montréal, Québec ')).toBe('montreal-quebec');
     expect(entityId('customer', 'Customer 825464')).toBe('entity-customer--customer-825464');
+  });
+
+  it('never gives an entity the id of the item that describes its type', () => {
+    expect(typeItemId('customer')).toBe('entity-customer--type');
+    for (const name of ['type', 'Type', ' TYPE! ', 'typé']) {
+      expect(entityId('customer', name)).not.toBe(typeItemId('customer'));
+      expect(entityId('customer', name)).toMatch(/^entity-customer--type-[0-9a-f]{16}$/);
+    }
+    expect(entityId('customer', 'type', 'abcdef0123456789')).not.toBe(typeItemId('customer'));
+    expect(entityId('customer', 'Type A')).toBe('entity-customer--type-a');
   });
 
   it('keeps entities apart whose type and name split the same words differently', () => {

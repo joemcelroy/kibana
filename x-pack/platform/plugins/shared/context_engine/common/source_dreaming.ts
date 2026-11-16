@@ -10,19 +10,23 @@
  * data sources, and writes what it bound as knowledge items carrying ES|QL access patterns.
  */
 
-/** The id of the source an item was bound from: a hash of the source type and value. */
-export const SOURCE_ID_ATTRIBUTE = 'source.id';
-/** The index pattern a source reads, from the `FROM` of its query. */
-export const SOURCE_INDEX_ATTRIBUTE = 'source.index';
-/** The source field holding the key of an entity type. */
-export const SOURCE_KEY_FIELD_ATTRIBUTE = 'source.key_field';
-/** The source field holding the display name of an entity type, when one is bound. */
-export const SOURCE_NAME_FIELD_ATTRIBUTE = 'source.name_field';
-/** The share of sampled values of a relationship's field found among its target's keys. */
-export const SOURCE_CONTAINMENT_ATTRIBUTE = 'source.containment';
+/** The prefix of the attributes a source owns on an item: `source.<sourceId>.<name>`. */
+export const SOURCE_ATTRIBUTE_PREFIX = 'source.';
+
+/** What a source records about itself on an item it contributes to. */
+export type SourceAttributeName = 'index' | 'key_field' | 'name_field' | 'containment';
+
+/** The attribute one source owns on an item, namespaced by the source id. */
+export const sourceAttribute = (sourceId: string, name: SourceAttributeName): string =>
+  `${SOURCE_ATTRIBUTE_PREFIX}${sourceId}.${name}`;
+
+/** Whether an attribute key is one a source owns. */
+export const isAttributeOfSource = (key: string, sourceId: string): boolean =>
+  key.startsWith(`${SOURCE_ATTRIBUTE_PREFIX}${sourceId}.`);
+
 /**
- * `type` on an item that describes a whole entity type or relationship type in one source, as
- * opposed to an instance. Memory dreaming leaves these items alone.
+ * `type` on an item that describes a whole entity type or relationship type, shared by every
+ * source that binds it, as opposed to an instance. Memory dreaming leaves these items alone.
  */
 export const SOURCE_BINDING_ATTRIBUTE = 'source.binding';
 export const SOURCE_TYPE_BINDING = 'type';
@@ -33,7 +37,11 @@ export const SOURCE_URI_PREFIX = 'source://';
 /** The URI of a source, as items derived from it cite it. */
 export const sourceUri = (sourceId: string): string => `${SOURCE_URI_PREFIX}${sourceId}`;
 
-/** Whether a stored item describes a type in a source rather than one instance. */
+/** The id of the source a URI names, or undefined for another URI. */
+export const sourceIdFromUri = (uri: string): string | undefined =>
+  uri.startsWith(SOURCE_URI_PREFIX) ? uri.slice(SOURCE_URI_PREFIX.length) : undefined;
+
+/** Whether a stored item describes a type rather than one instance. */
 export const isSourceTypeItem = (ki: { attributes?: Record<string, unknown> }): boolean =>
   ki.attributes?.[SOURCE_BINDING_ATTRIBUTE] === SOURCE_TYPE_BINDING;
 

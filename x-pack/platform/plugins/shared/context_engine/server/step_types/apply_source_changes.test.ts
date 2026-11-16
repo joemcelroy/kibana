@@ -5,6 +5,7 @@
  * 2.0.
  */
 
+import { errors } from '@elastic/elasticsearch';
 import { ExecutionError } from '@kbn/workflows/server';
 import type { AiIndexService } from '../ai_indices/service';
 import { mergeKiDoc } from '../ai_indices/ki_revision';
@@ -14,6 +15,7 @@ import type {
   ValidatedEntityBinding,
   ValidatedRelationshipBinding,
 } from '../../common/step_types/source_dreaming';
+import type { AccessPattern } from '../../common/step_types/apply_dream_changes';
 import { getApplySourceChangesStepDefinition } from './apply_source_changes';
 import { createMockStepContext, mockKiStepTelemetry, outputOf } from './test_utils';
 
@@ -29,12 +31,18 @@ type Doc = Record<string, unknown> & {
   governance?: { lifecycle?: { status?: string } };
 };
 
-const lookup: ValidatedEntityBinding['access_patterns'][number] = {
-  question_type: `employee by employee_id [source ${SOURCE_ID}]`,
-  esql_template: 'FROM employees | WHERE `employee_id` == ?employee | LIMIT 10',
-  esql_example: 'FROM employees | WHERE `employee_id` == "E-100" | LIMIT 10',
-  returns: 'The employee rows with the given employee_id.',
-};
+const patternFor = (
+  sourceId: string,
+  field = 'employee_id',
+  index = 'employees'
+): AccessPattern => ({
+  question_type: `employee by ${field} [source ${sourceId}]`,
+  esql_template: `FROM ${index} | WHERE \`${field}\` == ?employee | LIMIT 10`,
+  esql_example: `FROM ${index} | WHERE \`${field}\` == "E-100" | LIMIT 10`,
+  returns: `The employee rows with the given ${field}.`,
+});
+
+const lookup = patternFor(SOURCE_ID);
 
 const employee: ValidatedEntityBinding = {
   type: 'employee',
@@ -42,6 +50,14 @@ const employee: ValidatedEntityBinding = {
   name_field: 'full_name',
   attributes: [{ attribute: 'department', field: 'department' }],
   access_patterns: [lookup],
+};
+
+/** The same entity type as another source holds it. */
+const staffEmployee: ValidatedEntityBinding = {
+  type: 'employee',
+  key_field: 'staff_no',
+  attributes: [{ attribute: 'department', field: 'dept' }],
+  access_patterns: [patternFor(OTHER_SOURCE_ID, 'staff_no', 'staff')],
 };
 
 const reportsTo: ValidatedRelationshipBinding = {
@@ -106,6 +122,24 @@ const createEsClient = (stored: Record<string, Doc>) => ({
   }),
 });
 
+const conflict = () =>
+  new errors.ResponseError({
+    statusCode: 409,
+    body: { error: { type: 'version_conflict_engine_exception' } },
+    headers: {},
+    warnings: [],
+    meta: {} as never,
+  });
+
+const NO_CHANGES = {
+  created: 0,
+  updated: 0,
+  deleted: 0,
+  unchanged: 0,
+  skipped: [],
+  without_access_patterns: [],
+};
+
 describe('getApplySourceChangesStepDefinition', () => {
   const definition = ({ writable = true }: { writable?: boolean } = {}) =>
     getApplySourceChangesStepDefinition({
@@ -120,16 +154,27 @@ describe('getApplySourceChangesStepDefinition', () => {
 
   const apply = async (
     stored: Record<string, Doc>,
-    { entities = [employee], relationships = [reportsTo] } = {}
+    {
+      sourceId = SOURCE_ID,
+      sourceIndex = 'employees',
+      entities = [employee],
+      relationships = [reportsTo],
+      esClient = createEsClient(stored),
+    }: {
+      sourceId?: string;
+      sourceIndex?: string;
+      entities?: ValidatedEntityBinding[];
+      relationships?: ValidatedRelationshipBinding[];
+      esClient?: ReturnType<typeof createEsClient>;
+    } = {}
   ) => {
-    const esClient = createEsClient(stored);
     const output = outputOf(
       await definition().handler(
         createMockStepContext({
           input: {
             ai_index_id: 'support',
-            source_id: SOURCE_ID,
-            source_index: 'employees',
+            source_id: sourceId,
+            source_index: sourceIndex,
             entities,
             relationships,
           },
@@ -140,25 +185,29 @@ describe('getApplySourceChangesStepDefinition', () => {
     return { output, esClient };
   };
 
-  const employeeId = sourceTypeItemId('employee', SOURCE_ID);
-  const relationshipKiId = relationshipId(relationshipKey(employeeId, 'reports_to', employeeId));
+  const applyStaff = (stored: Record<string, Doc>, entities = [staffEmployee]) =>
+    apply(stored, { sourceId: OTHER_SOURCE_ID, sourceIndex: 'staff', entities, relationships: [] });
 
-  it('writes a type-level entity item with the access patterns, citing the source', async () => {
+  const employeeId = sourceTypeItemId('employee');
+  const relationshipKiId = relationshipId(relationshipKey(employeeId, 'reports_to', employeeId));
+  const sourceRefs = (doc: Doc) =>
+    (doc.references ?? []).filter(({ uri }) => uri.startsWith('source://')).map(({ uri }) => uri);
+
+  it('writes one type-level entity item per type, with ids about the entity, not the source', async () => {
     const stored: Record<string, Doc> = {};
     const { output } = await apply(stored);
 
-    expect(output).toEqual({ created: 2, updated: 0, deleted: 0, unchanged: 0, skipped: [] });
-    expect(employeeId).toBe(`entity-employee--type-${SOURCE_ID}`);
+    expect(output).toEqual({ ...NO_CHANGES, created: 2 });
+    expect(employeeId).toBe('entity-employee--type');
     expect(stored[employeeId]).toEqual(
       expect.objectContaining({
         id: employeeId,
         type: 'entity.employee',
-        title: 'employee in employees',
+        title: 'Entity type employee',
         attributes: {
-          'source.id': SOURCE_ID,
-          'source.index': 'employees',
-          'source.key_field': 'employee_id',
-          'source.name_field': 'full_name',
+          [`source.${SOURCE_ID}.index`]: 'employees',
+          [`source.${SOURCE_ID}.key_field`]: 'employee_id',
+          [`source.${SOURCE_ID}.name_field`]: 'full_name',
           'source.binding': 'type',
           access_patterns: [JSON.stringify(lookup)],
           esql: [lookup.esql_example],
@@ -168,11 +217,12 @@ describe('getApplySourceChangesStepDefinition', () => {
       })
     );
     expect(stored[employeeId]).not.toHaveProperty('permissions');
+    expect(String(stored[employeeId].content)).toContain(`### Source ${SOURCE_ID}`);
     expect(String(stored[employeeId].content)).toContain('- department: department');
     expect(String(stored[employeeId].content)).toContain('## Access patterns');
   });
 
-  it('writes a type-level relationship between the two type-level items', async () => {
+  it('writes one type-level relationship per type and pair of entity types', async () => {
     const stored: Record<string, Doc> = {};
     await apply(stored);
 
@@ -181,8 +231,8 @@ describe('getApplySourceChangesStepDefinition', () => {
         type: 'memory.relationship',
         attributes: expect.objectContaining({
           'relationship.relation': 'reports_to',
-          'memory.key': `${employeeId}|reports_to|${employeeId}`,
-          'source.containment': 0.95,
+          'memory.key': 'entity-employee--type|reports_to|entity-employee--type',
+          [`source.${SOURCE_ID}.containment`]: 0.95,
           'source.binding': 'type',
           esql: [reportsTo.access_patterns[0].esql_example],
         }),
@@ -200,58 +250,159 @@ describe('getApplySourceChangesStepDefinition', () => {
     await apply(stored);
     const { output, esClient } = await apply(stored);
 
-    expect(output).toEqual({ created: 0, updated: 0, deleted: 0, unchanged: 2, skipped: [] });
+    expect(output).toEqual({ ...NO_CHANGES, unchanged: 2 });
     expect(esClient.index).not.toHaveBeenCalled();
   });
 
-  it('deletes the items of types the source no longer binds', async () => {
+  it("gives two sources binding one entity type one item with both sources' parts", async () => {
+    const stored: Record<string, Doc> = {};
+    await apply(stored, { relationships: [] });
+    const { output } = await applyStaff(stored);
+
+    expect(output).toEqual({ ...NO_CHANGES, updated: 1 });
+    expect(Object.keys(stored)).toEqual([employeeId]);
+    const item = stored[employeeId];
+    expect(item.attributes).toEqual(
+      expect.objectContaining({
+        [`source.${SOURCE_ID}.key_field`]: 'employee_id',
+        [`source.${OTHER_SOURCE_ID}.index`]: 'staff',
+        [`source.${OTHER_SOURCE_ID}.key_field`]: 'staff_no',
+        esql: [lookup.esql_example, staffEmployee.access_patterns[0].esql_example],
+      })
+    );
+    expect(sourceRefs(item)).toEqual([`source://${SOURCE_ID}`, `source://${OTHER_SOURCE_ID}`]);
+    expect(String(item.content)).toContain(`### Source ${SOURCE_ID}`);
+    expect(String(item.content)).toContain(`### Source ${OTHER_SOURCE_ID}`);
+    expect(String(item.content)).toContain('- department: dept');
+  });
+
+  it("re-running one source replaces only that source's parts", async () => {
+    const stored: Record<string, Doc> = {};
+    await apply(stored, { relationships: [] });
+    await applyStaff(stored);
+    const staffBefore = {
+      attributes: Object.entries(stored[employeeId].attributes ?? {}).filter(([key]) =>
+        key.startsWith(`source.${OTHER_SOURCE_ID}.`)
+      ),
+      section: String(stored[employeeId].content).match(
+        new RegExp(`### Source ${OTHER_SOURCE_ID}\\n[^#]*`)
+      )?.[0],
+    };
+
+    await apply(stored, {
+      relationships: [],
+      entities: [{ ...employee, name_field: undefined, key_field: 'badge_id' }],
+    });
+
+    const item = stored[employeeId];
+    expect(item.attributes?.[`source.${SOURCE_ID}.key_field`]).toBe('badge_id');
+    expect(item.attributes).not.toHaveProperty(`source.${SOURCE_ID}.name_field`);
+    expect(
+      Object.entries(item.attributes ?? {}).filter(([key]) =>
+        key.startsWith(`source.${OTHER_SOURCE_ID}.`)
+      )
+    ).toEqual(staffBefore.attributes);
+    expect(String(item.content)).toContain(String(staffBefore.section));
+    expect(sourceRefs(item)).toEqual([`source://${SOURCE_ID}`, `source://${OTHER_SOURCE_ID}`]);
+    expect(item.attributes?.esql).toContain(staffEmployee.access_patterns[0].esql_example);
+  });
+
+  it('keeps a shared item when one source goes, and deletes it when the last goes', async () => {
+    const stored: Record<string, Doc> = {};
+    await apply(stored, { relationships: [] });
+    await applyStaff(stored);
+
+    const first = await apply(stored, { entities: [], relationships: [] });
+    expect(first.output).toEqual({ ...NO_CHANGES, updated: 1 });
+    const item = stored[employeeId];
+    expect(item.governance?.lifecycle?.status).toBe('active');
+    expect(sourceRefs(item)).toEqual([`source://${OTHER_SOURCE_ID}`]);
+    expect(
+      Object.keys(item.attributes ?? {}).filter((key) => key.startsWith(`source.${SOURCE_ID}.`))
+    ).toEqual([]);
+    expect(String(item.content)).not.toContain(`### Source ${SOURCE_ID}`);
+    expect(item.attributes?.esql).toEqual([staffEmployee.access_patterns[0].esql_example]);
+
+    const last = await applyStaff(stored, []);
+    expect(last.output).toEqual({ ...NO_CHANGES, deleted: 1 });
+    expect(stored[employeeId].governance?.lifecycle?.status).toBe('deleted');
+  });
+
+  it('deletes the relationship when its only source stops binding it', async () => {
     const stored: Record<string, Doc> = {};
     await apply(stored);
-    const { output } = await apply(stored, { entities: [], relationships: [] });
+    const { output } = await apply(stored, { relationships: [] });
 
-    expect(output.deleted).toBe(2);
-    expect(stored[employeeId].governance?.lifecycle?.status).toBe('deleted');
+    expect(output).toEqual({ ...NO_CHANGES, unchanged: 1, deleted: 1 });
     expect(stored[relationshipKiId].governance?.lifecycle?.status).toBe('deleted');
   });
 
-  it("keeps an item another source or a memory also cites, and takes off this source's parts", async () => {
+  it('shares the access-pattern slots: every key lookup first, then the rest in source order', async () => {
     const stored: Record<string, Doc> = {};
-    await apply(stored, { relationships: [] });
-    stored[employeeId] = {
-      ...stored[employeeId],
-      attributes: { ...stored[employeeId].attributes, tier: 'gold' },
-      references: [
-        ...(stored[employeeId].references ?? []),
-        { uri: 'ki://memory-1', relation: 'derived_from' },
-      ],
-    };
-
-    const { output } = await apply(stored, { entities: [], relationships: [] });
-
-    expect(output).toMatchObject({ deleted: 0, updated: 1 });
-    expect(stored[employeeId]).toEqual(
-      expect.objectContaining({
-        attributes: { tier: 'gold' },
-        references: [{ uri: 'ki://memory-1', relation: 'derived_from' }],
-        governance: expect.objectContaining({ lifecycle: { status: 'active' } }),
-      })
+    const extra = ['full_name', 'department', 'title', 'location', 'grade'].map((field) =>
+      patternFor(SOURCE_ID, field)
     );
+    await apply(stored, {
+      relationships: [],
+      entities: [{ ...employee, access_patterns: [lookup, ...extra] }],
+    });
+    expect(stored[employeeId].attributes?.esql).toHaveLength(5);
+
+    await applyStaff(stored);
+
+    const examples = stored[employeeId].attributes?.esql as string[];
+    expect(examples).toEqual([
+      lookup.esql_example,
+      ...extra.slice(0, 3).map(({ esql_example: example }) => example),
+      staffEmployee.access_patterns[0].esql_example,
+    ]);
   });
 
-  it('leaves alone the items of other sources', async () => {
-    const otherId = sourceTypeItemId('employee', OTHER_SOURCE_ID);
-    const stored: Record<string, Doc> = {
-      [otherId]: {
-        id: otherId,
-        type: 'entity.employee',
-        title: 'employee in staff',
-        references: [{ uri: `source://${OTHER_SOURCE_ID}`, relation: 'derived_from' }],
-      },
-    };
+  it('reports a source that finds no access-pattern slot, and still writes its parts', async () => {
+    const stored: Record<string, Doc> = {};
+    const sources = ['a', 'b', 'c', 'd', 'e'].map((letter) => letter.repeat(16));
+    for (const sourceId of sources) {
+      await apply(stored, {
+        sourceId,
+        relationships: [],
+        entities: [{ ...employee, access_patterns: [patternFor(sourceId)] }],
+      });
+    }
 
-    await apply(stored, { entities: [], relationships: [] });
+    const { output } = await applyStaff(stored);
 
-    expect(stored[otherId].governance).toBeUndefined();
+    expect(output.without_access_patterns).toEqual(['entity employee']);
+    expect(stored[employeeId].attributes?.[`source.${OTHER_SOURCE_ID}.key_field`]).toBe('staff_no');
+    expect(sourceRefs(stored[employeeId])).toContain(`source://${OTHER_SOURCE_ID}`);
+    expect(stored[employeeId].attributes?.esql).toHaveLength(5);
+  });
+
+  it("reads again and merges when another source wrote the item first, keeping both sources' parts", async () => {
+    const stored: Record<string, Doc> = {};
+    await apply(stored, { relationships: [] });
+    const esClient = createEsClient(stored);
+    const index = esClient.index.getMockImplementation();
+    esClient.index.mockImplementationOnce(async () => {
+      // Another source's run writes between this run's read and its write.
+      await applyStaff(stored);
+      throw conflict();
+    });
+    esClient.index.mockImplementation(index);
+
+    const { output } = await apply(stored, {
+      relationships: [],
+      entities: [{ ...employee, key_field: 'badge_id' }],
+      esClient,
+    });
+
+    expect(output).toEqual({ ...NO_CHANGES, updated: 1 });
+    expect(esClient.index).toHaveBeenCalledTimes(2);
+    expect(stored[employeeId].attributes).toEqual(
+      expect.objectContaining({
+        [`source.${SOURCE_ID}.key_field`]: 'badge_id',
+        [`source.${OTHER_SOURCE_ID}.key_field`]: 'staff_no',
+      })
+    );
   });
 
   it('leaves alone an item with restricted permissions, and reports it', async () => {
@@ -260,6 +411,7 @@ describe('getApplySourceChangesStepDefinition', () => {
         id: employeeId,
         type: 'entity.employee',
         title: 'Private',
+        attributes: { 'source.binding': 'type' },
         permissions: { kibana: { privileges: [{ space: 'default', name: ['u1'], count: 1 }] } },
       },
     };
@@ -267,14 +419,40 @@ describe('getApplySourceChangesStepDefinition', () => {
     const { output } = await apply(stored, { relationships: [] });
 
     expect(output.skipped).toEqual([
-      { item: 'entity employee', reason: `item '${employeeId}' has restricted permissions` },
+      { item: 'entity employee', reason: `item '${employeeId}': it has restricted permissions` },
     ]);
     expect(stored[employeeId].title).toBe('Private');
   });
 
-  it('keeps the title of an item it did not create', async () => {
+  it('leaves alone an entity memory dreaming wrote under the id before it was reserved', async () => {
     const stored: Record<string, Doc> = {
-      [employeeId]: { id: employeeId, type: 'entity.employee', title: 'Staff directory' },
+      [employeeId]: {
+        id: employeeId,
+        type: 'entity.employee',
+        title: 'Type',
+        references: [{ uri: 'ki://memory-1', relation: 'derived_from' }],
+      },
+    };
+
+    const { output } = await apply(stored, { relationships: [] });
+
+    expect(output.skipped).toEqual([
+      {
+        item: 'entity employee',
+        reason: `item '${employeeId}': its id is held by an item that does not describe a type`,
+      },
+    ]);
+    expect(stored[employeeId].attributes).toBeUndefined();
+  });
+
+  it('keeps the title of a type-level item it did not create', async () => {
+    const stored: Record<string, Doc> = {
+      [employeeId]: {
+        id: employeeId,
+        type: 'entity.employee',
+        title: 'Staff directory',
+        attributes: { 'source.binding': 'type' },
+      },
     };
 
     await apply(stored, { relationships: [] });

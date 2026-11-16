@@ -13,35 +13,27 @@ import {
 } from '../../common/dreaming';
 import {
   SOURCE_BINDING_ATTRIBUTE,
-  SOURCE_CONTAINMENT_ATTRIBUTE,
-  SOURCE_ID_ATTRIBUTE,
-  SOURCE_INDEX_ATTRIBUTE,
-  SOURCE_KEY_FIELD_ATTRIBUTE,
-  SOURCE_NAME_FIELD_ATTRIBUTE,
   SOURCE_TYPE_BINDING,
-  sourceUri,
+  sourceAttribute,
 } from '../../common/source_dreaming';
 import type {
   ValidatedEntityBinding,
   ValidatedRelationshipBinding,
 } from '../../common/step_types/source_dreaming';
-import type { AccessPattern } from '../../common/step_types/apply_dream_changes';
-import {
-  accessPatternAttributes,
-  renderContent,
-  withoutAccessPatternAttributes,
-} from '../dreaming/access_patterns';
-import { addReferences } from '../dreaming/apply';
-import type { DreamedKi, DreamedKiAttributes, DreamedKiReference } from '../dreaming/dreamed_ki';
+import type { DreamedKi } from '../dreaming/dreamed_ki';
 import { kiUri, relationshipId, relationshipKey } from '../dreaming/ids';
 import {
   findSourceKis,
+  patternSourceOf,
   removeSourceKis,
-  SOURCE_OWNED_ATTRIBUTES,
+  skipReason,
   sourceTypeItemId,
+  withSourceParts,
   writeSourceKi,
+  type SharedItemParts,
   type SourceKiContext,
   type SourceKiDocument,
+  type SourceParts,
 } from './kis';
 
 export interface ApplySourceChangesParams {
@@ -57,128 +49,109 @@ export interface ApplySourceChangesResult {
   deleted: number;
   unchanged: number;
   skipped: Array<{ item: string; reason: string }>;
+  /** Items this source contributes to that had no access-pattern slot left for it. */
+  without_access_patterns: string[];
 }
 
 interface Planned {
   id: string;
   item: string;
-  build: (current: DreamedKi | undefined) => SourceKiDocument;
+  shared: SharedItemParts;
+  parts: SourceParts;
 }
 
 const spaced = (name: string): string => name.replace(/_/g, ' ');
 
-/** Attributes the source owns, written over the stored ones it does not own. */
-const mergedAttributes = (
-  current: DreamedKi | undefined,
-  owned: DreamedKiAttributes,
-  patterns: readonly AccessPattern[]
-): DreamedKiAttributes => ({
-  ...Object.fromEntries(
-    Object.entries(withoutAccessPatternAttributes(current?.attributes)).filter(
-      ([key]) => !SOURCE_OWNED_ATTRIBUTES.includes(key)
-    )
-  ),
-  ...owned,
-  ...accessPatternAttributes(patterns),
-});
-
-const entityContent = (
-  { type, key_field: keyField, name_field: nameField, attributes }: ValidatedEntityBinding,
-  sourceIndex: string
-): string =>
-  [
-    `Entity type ${type} as source ${sourceIndex} holds it: one row per ${spaced(type)} record.`,
-    `Key field: ${keyField}.`,
-    ...(nameField ? [`Name field: ${nameField}.`] : []),
-    ...(attributes.length > 0
-      ? [
-          'Attribute fields:',
-          ...attributes.map(({ attribute, field }) => `- ${attribute}: ${field}`),
-        ]
-      : []),
-  ].join('\n');
-
 const planEntity = (
   { sourceId, sourceIndex }: ApplySourceChangesParams,
-  binding: ValidatedEntityBinding
-): Planned => {
-  const id = sourceTypeItemId(binding.type, sourceId);
-  return {
-    id,
-    item: `entity ${binding.type}`,
-    build: (current) => ({
-      type: `${ENTITY_TYPE_PREFIX}${binding.type}`,
-      title: current?.title ?? `${binding.type} in ${sourceIndex}`,
-      description: `Where ${spaced(binding.type)} data is in ${sourceIndex}, keyed by ${
-        binding.key_field
-      }.`,
-      content: renderContent(entityContent(binding, sourceIndex), binding.access_patterns),
-      attributes: mergedAttributes(
-        current,
-        {
-          [SOURCE_ID_ATTRIBUTE]: sourceId,
-          [SOURCE_INDEX_ATTRIBUTE]: sourceIndex,
-          [SOURCE_KEY_FIELD_ATTRIBUTE]: binding.key_field,
-          ...(binding.name_field && { [SOURCE_NAME_FIELD_ATTRIBUTE]: binding.name_field }),
-          [SOURCE_BINDING_ATTRIBUTE]: SOURCE_TYPE_BINDING,
-        },
-        binding.access_patterns
-      ),
-      references: addReferences(current?.references, [
-        { uri: sourceUri(sourceId), relation: 'derived_from' },
-      ]),
-    }),
-  };
-};
+  {
+    type,
+    key_field: keyField,
+    name_field: nameField,
+    attributes,
+    access_patterns: patterns,
+  }: ValidatedEntityBinding
+): Planned => ({
+  id: sourceTypeItemId(type),
+  item: `entity ${type}`,
+  shared: {
+    type: `${ENTITY_TYPE_PREFIX}${type}`,
+    title: `Entity type ${type}`,
+    description: `Where ${spaced(type)} records are held, and how to look them up.`,
+    intro: `Entity type ${type}: the sources that hold its records, one row per ${spaced(
+      type
+    )}, and their fields.`,
+    attributes: { [SOURCE_BINDING_ATTRIBUTE]: SOURCE_TYPE_BINDING },
+    references: [],
+  },
+  parts: {
+    attributes: {
+      [sourceAttribute(sourceId, 'index')]: sourceIndex,
+      [sourceAttribute(sourceId, 'key_field')]: keyField,
+      ...(nameField && { [sourceAttribute(sourceId, 'name_field')]: nameField }),
+    },
+    section: [
+      `Index: ${sourceIndex}`,
+      `Key field: ${keyField}`,
+      ...(nameField ? [`Name field: ${nameField}`] : []),
+      ...(attributes.length > 0
+        ? [
+            'Attribute fields:',
+            ...attributes.map(({ attribute, field }) => `- ${attribute}: ${field}`),
+          ]
+        : []),
+    ].join('\n'),
+    patterns,
+  },
+});
 
 const planRelationship = (
   { sourceId, sourceIndex }: ApplySourceChangesParams,
   binding: ValidatedRelationshipBinding
 ): Planned => {
-  const fromId = sourceTypeItemId(binding.from, sourceId);
-  const toId = sourceTypeItemId(binding.to, sourceId);
+  const fromId = sourceTypeItemId(binding.from);
+  const toId = sourceTypeItemId(binding.to);
   const key = relationshipKey(fromId, binding.type, toId);
-  const title = `${binding.from} ${spaced(binding.type)} ${binding.to} in ${sourceIndex}`;
-  const references: DreamedKiReference[] = [
-    { uri: kiUri(fromId), relation: 'relates_to', description: 'from' },
-    { uri: kiUri(toId), relation: 'relates_to', description: 'to' },
-    { uri: sourceUri(sourceId), relation: 'derived_from' },
-  ];
   return {
     id: relationshipId(key),
     item: `relationship ${binding.from} ${binding.type} ${binding.to}`,
-    build: (current) => ({
+    shared: {
       type: RELATIONSHIP_KI_TYPE,
-      title: current?.title ?? title,
-      description: `Each ${binding.from} row's ${binding.from_field} and ${
-        binding.to_field
-      } link a ${binding.from} to the ${binding.to} it ${spaced(binding.type)}.`,
-      content: renderContent(
-        `${title}.\nJoin: ${binding.from_field} (${binding.from}) to ${binding.to_field} (${
+      title: `${binding.from} ${spaced(binding.type)} ${binding.to}`,
+      description: `How a ${binding.from} links to the ${binding.to} it ${spaced(
+        binding.type
+      )}, in the sources that hold both.`,
+      intro: `Relationship type ${binding.type} from entity type ${binding.from} to ${binding.to}.`,
+      attributes: {
+        [RELATIONSHIP_RELATION_ATTRIBUTE]: binding.type,
+        [RELATIONSHIP_KEY_ATTRIBUTE]: key,
+        [SOURCE_BINDING_ATTRIBUTE]: SOURCE_TYPE_BINDING,
+      },
+      references: [
+        { uri: kiUri(fromId), relation: 'relates_to', description: 'from' },
+        { uri: kiUri(toId), relation: 'relates_to', description: 'to' },
+      ],
+    },
+    parts: {
+      attributes: {
+        [sourceAttribute(sourceId, 'index')]: sourceIndex,
+        [sourceAttribute(sourceId, 'containment')]: binding.containment,
+      },
+      section: [
+        `Index: ${sourceIndex}`,
+        `Join: ${binding.from_field} (${binding.from}) to ${binding.to_field} (${
           binding.to
         }); ${Math.round(binding.containment * 100)}% of sampled values matched.`,
-        binding.access_patterns
-      ),
-      attributes: mergedAttributes(
-        current,
-        {
-          [RELATIONSHIP_RELATION_ATTRIBUTE]: binding.type,
-          [RELATIONSHIP_KEY_ATTRIBUTE]: key,
-          [SOURCE_ID_ATTRIBUTE]: sourceId,
-          [SOURCE_INDEX_ATTRIBUTE]: sourceIndex,
-          [SOURCE_CONTAINMENT_ATTRIBUTE]: binding.containment,
-          [SOURCE_BINDING_ATTRIBUTE]: SOURCE_TYPE_BINDING,
-        },
-        binding.access_patterns
-      ),
-      references: addReferences(current?.references, references),
-    }),
+      ].join('\n'),
+      patterns: binding.access_patterns,
+    },
   };
 };
 
 /**
- * Writes the type-level items a source's bindings describe, and removes the ones it wrote before
- * that are no longer bound.
+ * Writes this source's parts on the type-level items its bindings describe, shared with every
+ * other source that binds the same types, and takes its parts off the items it no longer binds.
+ * Other sources' parts on a shared item are left as they are.
  */
 export const applySourceChanges = async (
   context: SourceKiContext,
@@ -190,6 +163,7 @@ export const applySourceChanges = async (
     deleted: 0,
     unchanged: 0,
     skipped: [],
+    without_access_patterns: [],
   };
   const planned = [
     ...params.entities.map((binding) => planEntity(params, binding)),
@@ -203,14 +177,28 @@ export const applySourceChanges = async (
   });
 
   const kept = new Set<string>();
-  for (const { id, item, build } of planned) {
-    const written = await writeSourceKi(context, id, build);
-    if (written === 'skipped') {
-      result.skipped.push({ item, reason: `item '${id}' has restricted permissions` });
+  for (const { id, item, shared, parts } of planned) {
+    let hasSlot = true;
+    const written = await writeSourceKi(
+      context,
+      id,
+      (current: DreamedKi | undefined): SourceKiDocument => {
+        const { document, patterns } = withSourceParts(current, params.sourceId, shared, parts);
+        hasSlot = patterns.some((pattern) => patternSourceOf(pattern) === params.sourceId);
+        return document;
+      }
+    );
+    if (written === 'restricted' || written === 'not_type_item') {
+      result.skipped.push({ item, reason: `item '${id}': ${skipReason(written)}` });
       continue;
     }
     kept.add(id);
-    result[written] += 1;
+    if (written !== 'deleted') {
+      result[written] += 1;
+    }
+    if (!hasSlot) {
+      result.without_access_patterns.push(item);
+    }
   }
 
   const removed = await removeSourceKis(
