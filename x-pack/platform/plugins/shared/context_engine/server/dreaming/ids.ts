@@ -34,9 +34,25 @@ export const slugify = (name: string): string => {
   return lossless ? slug : `${slug}-${shortHash(identity)}`;
 };
 
-/** The KI id of an entity, from its type, name and audience. */
+/** The name segment of a source's type-level item: `type-` and the source id, a short hash. */
+const TYPE_ITEM_SEGMENT = /^type-[0-9a-f]{16}$/;
+
+const nameSegment = (name: string): string => {
+  const slug = slugify(name);
+  return TYPE_ITEM_SEGMENT.test(slug) ? `${slug}-${shortHash(identityOf(name))}` : slug;
+};
+
+/**
+ * The KI id of an entity, from its type, name and audience. A name that slugifies to a
+ * type-level item's segment (`type <source id>`) is hash-suffixed, so no entity gets the id of
+ * the item that describes its type in a source.
+ */
 export const entityId = (type: string, name: string, audience?: string): string =>
-  `entity-${slugify(type)}--${slugify(name)}${audience ? `--${audience}` : ''}`;
+  `entity-${slugify(type)}--${nameSegment(name)}${audience ? `--${audience}` : ''}`;
+
+/** The KI id of the item that describes an entity type as one source holds it. */
+export const typeItemId = (type: string, sourceId: string): string =>
+  `entity-${slugify(type)}--type-${sourceId}`;
 
 /** The KI id of a new fact, from the run, the batch of memories and the model's key. */
 export const factId = (executionId: string, batchKey: string, ref: string): string =>

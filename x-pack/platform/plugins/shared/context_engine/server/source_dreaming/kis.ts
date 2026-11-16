@@ -36,7 +36,7 @@ import {
   withoutAccessPatternAttributes,
 } from '../dreaming/access_patterns';
 import type { DreamedKi, DreamedKiAttributes } from '../dreaming/dreamed_ki';
-import { entityId } from '../dreaming/ids';
+import { typeItemId } from '../dreaming/ids';
 import { isVisibleInSpace } from '../dreaming/permissions';
 
 const PAGE_SIZE = 500;
@@ -44,7 +44,7 @@ const WRITE_CONFLICT_RETRIES = 3;
 
 /** The id of the item that describes an entity type as one source holds it. */
 export const sourceTypeItemId = (type: string, sourceId: string): string =>
-  entityId(type, `type ${sourceId}`);
+  typeItemId(type, sourceId);
 
 /** Attributes a source owns on an item it writes; the rest are left as they are. */
 export const SOURCE_OWNED_ATTRIBUTES: readonly string[] = [
