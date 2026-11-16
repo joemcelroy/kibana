@@ -50,6 +50,11 @@ export interface ResolveContext {
   existing: ReadonlyMap<string, DreamedKi>;
   /** The permissions of each memory the model was shown, which key new entities by audience. */
   memoryPermissions: ReadonlyMap<string, KiPermissions | undefined>;
+  /**
+   * The ids of the instances sources hold, by `<type>\u0000<key>`: a new entity whose title is a key
+   * a source holds lands on that instance (open memories only; restricted ones key by audience).
+   */
+  instanceIdsByKey?: ReadonlyMap<string, string>;
 }
 
 export interface UpsertEntityOperation {
@@ -109,7 +114,14 @@ const reject: (reason: string) => never = (reason) => {
 /** Validates a change set and resolves its refs to KI ids, rejecting invalid items. */
 export const resolveChangeSet = (
   changeSet: DreamChangeSet,
-  { executionId, vocabulary, memories, existing, memoryPermissions }: ResolveContext
+  {
+    executionId,
+    vocabulary,
+    memories,
+    existing,
+    memoryPermissions,
+    instanceIdsByKey,
+  }: ResolveContext
 ): ResolvedChangeSet => {
   const operations: DreamingOperation[] = [];
   const rejected: ResolvedChangeSet['rejected'] = [];
@@ -191,15 +203,14 @@ export const resolveChangeSet = (
         attributes[key] = value;
       }
       const sourceMemoryIds = resolveSources(entity.source_memory_ids, current);
+      const audience = audienceKeyOf(sourceMemoryIds.map((id) => memoryPermissions.get(id)));
+      const keyed =
+        current || audience !== undefined
+          ? undefined
+          : instanceIdsByKey?.get(`${type}\u0000${title}`);
       operations.push({
         op: 'upsert_entity',
-        id:
-          current?.id ??
-          entityId(
-            type,
-            title,
-            audienceKeyOf(sourceMemoryIds.map((id) => memoryPermissions.get(id)))
-          ),
+        id: current?.id ?? keyed ?? entityId(type, title, audience),
         type,
         title,
         ...(entity.description !== undefined && { description: entity.description }),

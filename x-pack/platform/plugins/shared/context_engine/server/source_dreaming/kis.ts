@@ -10,12 +10,23 @@ import { isResponseError } from '@kbn/es-errors';
 import pRetry from 'p-retry';
 import type { AiIndexDest } from '../../common/http_api/ai_indices';
 import {
+  isInstanceAttributeOf,
+  keyOfSourceKey,
+  SOURCE_ATTRIBUTE_FIELDS_ATTRIBUTE,
+  SOURCE_FROM_FIELD_ATTRIBUTE,
+  SOURCE_FROM_TYPE_ATTRIBUTE,
+  SOURCE_KEY_VALUES_ATTRIBUTE,
+  SOURCE_KEYS_ATTRIBUTE,
+  SOURCE_TO_FIELD_ATTRIBUTE,
+  SOURCE_TO_TYPE_ATTRIBUTE,
+  sourceInstanceAttribute,
   SOURCE_BINDING_ATTRIBUTE,
   SOURCE_CONTAINMENT_ATTRIBUTE,
   SOURCE_ID_ATTRIBUTE,
   SOURCE_INDEX_ATTRIBUTE,
   SOURCE_KEY_FIELD_ATTRIBUTE,
   SOURCE_NAME_FIELD_ATTRIBUTE,
+  SOURCE_URI_PREFIX,
   sourceUri,
 } from '../../common/source_dreaming';
 import { KiConflictError, KiNotFoundError } from '../ai_indices/errors';
@@ -53,8 +64,30 @@ export const SOURCE_OWNED_ATTRIBUTES: readonly string[] = [
   SOURCE_KEY_FIELD_ATTRIBUTE,
   SOURCE_NAME_FIELD_ATTRIBUTE,
   SOURCE_CONTAINMENT_ATTRIBUTE,
+  SOURCE_ATTRIBUTE_FIELDS_ATTRIBUTE,
+  SOURCE_FROM_TYPE_ATTRIBUTE,
+  SOURCE_TO_TYPE_ATTRIBUTE,
+  SOURCE_FROM_FIELD_ATTRIBUTE,
+  SOURCE_TO_FIELD_ATTRIBUTE,
   SOURCE_BINDING_ATTRIBUTE,
 ];
+
+/** A multi-valued attribute as strings, whether stored as one value or several. */
+export const stringsOf = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]).map(String);
+
+/** The instance attributes for a set of `<sourceId>:<key>` values: those and their bare keys. */
+export const keyAttributes = (sourceKeys: readonly string[]): DreamedKiAttributes =>
+  sourceKeys.length > 0
+    ? {
+        [SOURCE_KEYS_ATTRIBUTE]: [...new Set(sourceKeys)].sort(),
+        [SOURCE_KEY_VALUES_ATTRIBUTE]: [...new Set(sourceKeys.map(keyOfSourceKey))].sort(),
+      }
+    : {};
+
+/** The config attributes a source wrote on an instance, from its `source.<sourceId>.attributes`. */
+export const ownedAttributesOf = (ki: DreamedKi | undefined, sourceId: string): string[] =>
+  stringsOf(ki?.attributes?.[sourceInstanceAttribute(sourceId, 'attributes')]);
 
 const hasRestrictedPermissions = (ki: DreamedKi): boolean =>
   (ki.permissions?.kibana?.privileges ?? []).length > 0;
@@ -140,6 +173,13 @@ export type SourceKiDocument = Pick<DreamedKi, 'type' | 'title'> &
 
 export type SourceWriteResult = 'created' | 'updated' | 'unchanged' | 'skipped';
 
+export interface SourceWriteOptions {
+  /** Waits for the write to be searchable; off for bulk instance writes, refreshed once after. */
+  refresh?: boolean;
+  /** Whether the source may write onto the current item; `skipped` when not. */
+  accepts?: (current: DreamedKi) => boolean;
+}
+
 const activeSource = (revision: KiRevision | undefined): DreamedKi | undefined => {
   const source = revision?.source as DreamedKi | undefined;
   return source && !isKiDeleted(source) ? source : undefined;
@@ -147,7 +187,14 @@ const activeSource = (revision: KiRevision | undefined): DreamedKi | undefined =
 
 /** The parts of an item a write compares, to skip writes that would change nothing. */
 const comparable = ({ type, title, description, content, attributes, references }: DreamedKi) =>
-  JSON.stringify([type, title, description, content, attributes ?? {}, references ?? []]);
+  JSON.stringify([
+    type,
+    title,
+    description,
+    content,
+    Object.entries(attributes ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+    references ?? [],
+  ]);
 
 /**
  * Writes an item a source derives, merging into what is stored: the build sees the current item.
@@ -156,7 +203,8 @@ const comparable = ({ type, title, description, content, attributes, references 
 export const writeSourceKi = async (
   { esClient, aiIndexId, dest, writer, spaceId, abortSignal }: SourceKiContext,
   kiId: string,
-  build: (current: DreamedKi | undefined) => SourceKiDocument
+  build: (current: DreamedKi | undefined) => SourceKiDocument,
+  { refresh = true, accepts }: SourceWriteOptions = {}
 ): Promise<SourceWriteResult> =>
   pRetry(
     async () => {
@@ -171,7 +219,9 @@ export const writeSourceKi = async (
       const current = activeSource(revision);
       if (
         current &&
-        (!isVisibleInSpace(current.permissions, spaceId) || hasRestrictedPermissions(current))
+        (!isVisibleInSpace(current.permissions, spaceId) ||
+          hasRestrictedPermissions(current) ||
+          (accepts !== undefined && !accepts(current)))
       ) {
         return 'skipped' as const;
       }
@@ -200,7 +250,7 @@ export const writeSourceKi = async (
         } satisfies StoredKi,
         existing: dest.type === 'data_stream' ? undefined : revision,
         failIfExists: revision === undefined,
-        refresh: true,
+        refresh,
         abortSignal,
       });
       return current ? ('updated' as const) : ('created' as const);
@@ -215,24 +265,45 @@ export const writeSourceKi = async (
     }
   );
 
-const sourceTag = (sourceId: string): string => `[source ${sourceId}]`;
+/** The tag ending the `question_type` of an access pattern a source wrote. */
+export const sourceTag = (sourceId: string): string => `[source ${sourceId}]`;
 
-/** An item without what a source wrote on it: its attributes, access patterns and reference. */
+/**
+ * An item without what a source wrote on it: its attributes, access patterns and reference, and on
+ * an instance its key, its `source.<sourceId>.*` attributes and the config attributes it filled.
+ */
 export const withoutSource = (ki: DreamedKi, sourceId: string): DreamedKi => {
   const patterns = accessPatternsOf(ki).filter(
     ({ question_type: label }) => !label.endsWith(sourceTag(sourceId))
   );
+  const owned = new Set(ownedAttributesOf(ki, sourceId));
+  const otherKeys = stringsOf(ki.attributes?.[SOURCE_KEYS_ATTRIBUTE]).filter(
+    (value) => !value.startsWith(`${sourceId}:`)
+  );
+  const references = (ki.references ?? []).filter(({ uri }) => uri !== sourceUri(sourceId));
+  const sourcesLeft = references.some(({ uri }) => uri.startsWith(SOURCE_URI_PREFIX));
   const attributes: DreamedKiAttributes = Object.fromEntries(
     Object.entries(withoutAccessPatternAttributes(ki.attributes)).filter(
-      ([key]) => !SOURCE_OWNED_ATTRIBUTES.includes(key)
+      ([key]) =>
+        !SOURCE_OWNED_ATTRIBUTES.includes(key) &&
+        !isInstanceAttributeOf(key, sourceId) &&
+        !owned.has(key) &&
+        key !== SOURCE_KEYS_ATTRIBUTE &&
+        key !== SOURCE_KEY_VALUES_ATTRIBUTE
     )
   );
+  const binding = ki.attributes?.[SOURCE_BINDING_ATTRIBUTE];
   const content = renderContent(baseContent(ki.content), patterns);
   return {
     ...ki,
     ...(content !== undefined && { content }),
-    attributes: { ...attributes, ...accessPatternAttributes(patterns) },
-    references: (ki.references ?? []).filter(({ uri }) => uri !== sourceUri(sourceId)),
+    attributes: {
+      ...attributes,
+      ...keyAttributes(otherKeys),
+      ...(sourcesLeft && binding !== undefined && { [SOURCE_BINDING_ATTRIBUTE]: binding }),
+      ...accessPatternAttributes(patterns),
+    },
+    references,
   };
 };
 

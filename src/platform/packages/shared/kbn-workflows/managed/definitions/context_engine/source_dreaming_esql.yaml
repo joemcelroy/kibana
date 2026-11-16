@@ -1,6 +1,6 @@
 version: '1'
 name: __NAME__
-description: 'Binds the entity and relationship types of a Context Engine AI index dreaming config to the fields of one of its ES|QL sources, and records them as knowledge items with access patterns. Binds again only when the source columns or the config change.'
+description: 'Binds the entity and relationship types of a Context Engine AI index dreaming config to the fields of one of its ES|QL sources, records them as knowledge items with access patterns, and writes an entity item per key. Binds again only when the source columns, the config or the values of a bound attribute change.'
 enabled: false
 tags:
   - context-engine
@@ -41,6 +41,14 @@ outputs:
     type: number
   - name: deleted
     type: number
+  - name: instances_created
+    type: number
+  - name: instances_updated
+    type: number
+  - name: instances_deleted
+    type: number
+  - name: bound_values_hash
+    type: string
   - name: reason
     type: string
 triggers:
@@ -108,6 +116,7 @@ steps:
       created: 0
       updated: 0
       deleted: 0
+      rebound: false
 
   - name: changed
     type: if
@@ -226,6 +235,7 @@ steps:
         type: data.set
         with:
           llm_calls: 1
+          rebound: true
 
       - name: validate
         type: context-engine.validateSourceBindings
@@ -255,12 +265,28 @@ steps:
           updated: '${{ steps.apply.output.updated }}'
           deleted: '${{ steps.apply.output.deleted }}'
 
+  - name: materialize
+    type: context-engine.materializeSourceEntities
+    with:
+      ai_index_id: '{{ consts.ai_index_id }}'
+      source_id: '${{ consts.source_id }}'
+      source_query: '${{ consts.source_query }}'
+      source_index: '{{ steps.profile.output.profile.source_index }}'
+
   - name: output_result
     type: workflow.output
     with:
       mapping_hash: '{{ steps.profile.output.mapping_hash }}'
       config_hash: '{{ steps.profile.output.config_hash }}'
-      rebind: false
+      # A bound attribute gained or lost a value since the last run: the next run binds again.
+      rebind: >-
+        ${{ variables.rebound != true
+        and steps.last_output.output.context.output.bound_values_hash != blank
+        and steps.last_output.output.context.output.bound_values_hash != steps.materialize.output.bound_values_hash }}
+      bound_values_hash: '{{ steps.materialize.output.bound_values_hash }}'
+      instances_created: '${{ steps.materialize.output.created }}'
+      instances_updated: '${{ steps.materialize.output.updated }}'
+      instances_deleted: '${{ steps.materialize.output.deleted }}'
       llm_calls: '${{ variables.llm_calls | default: 0 }}'
       bound: '${{ variables.bound | default: 0 }}'
       rejected: '${{ variables.rejected | default: 0 }}'

@@ -178,6 +178,26 @@ describe('resolveChangeSet', () => {
     expect(restricted).toMatchObject({ id: `entity-person--bob--${audienceKeyOf([teamA])}` });
   });
 
+  it("lands a new entity named after a key a source holds on that source's instance", () => {
+    const entities = changeSet({
+      entities: [
+        { ref: 'new:1', type: 'person', title: 'C-1042', source_memory_ids: ['m-1'] },
+        { ref: 'new:2', type: 'team', title: 'C-1042', source_memory_ids: ['m-1'] },
+      ],
+    });
+    const instanceIdsByKey = new Map([['person\u0000C-1042', 'entity-person--acme-corp']]);
+
+    const [person, team] = resolveChangeSet(entities, context({ instanceIdsByKey })).operations;
+    const [restricted] = resolveChangeSet(
+      entities,
+      context({ instanceIdsByKey, memoryPermissions: new Map([['m-1', teamA]]) })
+    ).operations;
+
+    expect(person).toMatchObject({ id: 'entity-person--acme-corp', title: 'C-1042' });
+    expect(team).toMatchObject({ id: 'entity-team--c-1042' });
+    expect(restricted).toMatchObject({ id: `entity-person--c-1042--${audienceKeyOf([teamA])}` });
+  });
+
   it('keys a new entity by the audience of the memories it cites, not of the whole batch', () => {
     const entities = changeSet({
       entities: [{ ref: 'new:1', type: 'person', title: 'Bob', source_memory_ids: ['m-1'] }],

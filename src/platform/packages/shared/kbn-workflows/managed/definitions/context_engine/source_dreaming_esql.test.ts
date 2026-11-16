@@ -207,7 +207,13 @@ describe('CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW', () => {
     expect(evaluate(output.llm_calls, { ...scope, variables })).toBe(0);
     expect(output.mapping_hash).toBe('{{ steps.profile.output.mapping_hash }}');
     expect(output.config_hash).toBe('{{ steps.profile.output.config_hash }}');
-    expect(output.rebind).toBe(false);
+    expect(
+      evaluate(output.rebind, {
+        ...scope,
+        variables,
+        steps: { ...scope.steps, materialize: { output: { bound_values_hash: 'v-1' } } },
+      })
+    ).toBe(false);
   });
 
   it('reports one model call for a run that binds', () => {
@@ -216,6 +222,57 @@ describe('CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW', () => {
     const variables = { ...getStep(steps, 'tally').with, ...getStep(steps, 'counted').with };
 
     expect(evaluate(output.llm_calls, { variables })).toBe(1);
+  });
+
+  it('materializes the instances on every run, after the bind branch, with no model call', () => {
+    const { steps } = render();
+    const names = steps.map(({ name }: Step) => name);
+
+    expect(getStep(steps, 'materialize')).toEqual({
+      name: 'materialize',
+      type: 'context-engine.materializeSourceEntities',
+      with: {
+        ai_index_id: '{{ consts.ai_index_id }}',
+        source_id: '${{ consts.source_id }}',
+        source_query: '${{ consts.source_query }}',
+        source_index: '{{ steps.profile.output.profile.source_index }}',
+      },
+    });
+    expect(names.indexOf('changed')).toBeLessThan(names.indexOf('materialize'));
+    expect(names.indexOf('materialize')).toBeLessThan(names.indexOf('output_result'));
+  });
+
+  describe('asking the next run to bind again', () => {
+    const { steps } = render();
+    const rebind = getStep(steps, 'output_result').with?.rebind;
+    const tally = getStep(steps, 'tally').with;
+    const counted = getStep(steps, 'counted').with;
+    const asks = (
+      last: Record<string, unknown> | undefined,
+      current: string,
+      variables: Record<string, unknown> = { ...tally }
+    ) =>
+      evaluate(rebind, {
+        variables,
+        steps: {
+          materialize: { output: { bound_values_hash: current } },
+          ...(last && { last_output: lastOutput(last) }),
+        },
+      });
+
+    it('asks when a bound attribute gained or lost a value since the last run', () => {
+      expect(asks({ bound_values_hash: 'v-1' }, 'v-2')).toBe(true);
+    });
+
+    it('does not ask when the values are the same, or there is no last run to compare with', () => {
+      expect(asks({ bound_values_hash: 'v-1' }, 'v-1')).toBe(false);
+      expect(asks(undefined, 'v-1')).toBe(false);
+      expect(asks({}, 'v-1')).toBe(false);
+    });
+
+    it('does not ask after a run that just bound, whose bindings the values came from', () => {
+      expect(asks({ bound_values_hash: 'v-1' }, 'v-2', { ...tally, ...counted })).toBe(false);
+    });
   });
 
   it('validates what the model bound against the profile, then applies only what passed', () => {

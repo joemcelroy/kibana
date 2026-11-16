@@ -57,6 +57,7 @@ describe('registerStepDefinitions', () => {
       'context-engine.profileSource',
       'context-engine.validateSourceBindings',
       'context-engine.applySourceChanges',
+      'context-engine.materializeSourceEntities',
     ]);
   });
 });

@@ -12,13 +12,19 @@ import {
   RELATIONSHIP_RELATION_ATTRIBUTE,
 } from '../../common/dreaming';
 import {
+  SOURCE_ATTRIBUTE_FIELDS_ATTRIBUTE,
   SOURCE_BINDING_ATTRIBUTE,
   SOURCE_CONTAINMENT_ATTRIBUTE,
+  SOURCE_FROM_FIELD_ATTRIBUTE,
+  SOURCE_FROM_TYPE_ATTRIBUTE,
+  SOURCE_TO_FIELD_ATTRIBUTE,
+  SOURCE_TO_TYPE_ATTRIBUTE,
   SOURCE_ID_ATTRIBUTE,
   SOURCE_INDEX_ATTRIBUTE,
   SOURCE_KEY_FIELD_ATTRIBUTE,
   SOURCE_NAME_FIELD_ATTRIBUTE,
   SOURCE_TYPE_BINDING,
+  isSourceTypeItem,
   sourceUri,
 } from '../../common/source_dreaming';
 import type {
@@ -120,6 +126,11 @@ const planEntity = (
           [SOURCE_INDEX_ATTRIBUTE]: sourceIndex,
           [SOURCE_KEY_FIELD_ATTRIBUTE]: binding.key_field,
           ...(binding.name_field && { [SOURCE_NAME_FIELD_ATTRIBUTE]: binding.name_field }),
+          ...(binding.attributes.length > 0 && {
+            [SOURCE_ATTRIBUTE_FIELDS_ATTRIBUTE]: binding.attributes.map(
+              ({ attribute, field }) => `${attribute}=${field}`
+            ),
+          }),
           [SOURCE_BINDING_ATTRIBUTE]: SOURCE_TYPE_BINDING,
         },
         binding.access_patterns
@@ -167,6 +178,10 @@ const planRelationship = (
           [SOURCE_ID_ATTRIBUTE]: sourceId,
           [SOURCE_INDEX_ATTRIBUTE]: sourceIndex,
           [SOURCE_CONTAINMENT_ATTRIBUTE]: binding.containment,
+          [SOURCE_FROM_TYPE_ATTRIBUTE]: binding.from,
+          [SOURCE_TO_TYPE_ATTRIBUTE]: binding.to,
+          [SOURCE_FROM_FIELD_ATTRIBUTE]: binding.from_field,
+          [SOURCE_TO_FIELD_ATTRIBUTE]: binding.to_field,
           [SOURCE_BINDING_ATTRIBUTE]: SOURCE_TYPE_BINDING,
         },
         binding.access_patterns
@@ -195,12 +210,15 @@ export const applySourceChanges = async (
     ...params.entities.map((binding) => planEntity(params, binding)),
     ...params.relationships.map((binding) => planRelationship(params, binding)),
   ];
-  const before = await findSourceKis({
-    esClient: context.esClient,
-    dest: context.dest,
-    sourceId: params.sourceId,
-    abortSignal: context.abortSignal,
-  });
+  // Only the type-level items: the instances are materializeSourceEntities' to keep or remove.
+  const before = (
+    await findSourceKis({
+      esClient: context.esClient,
+      dest: context.dest,
+      sourceId: params.sourceId,
+      abortSignal: context.abortSignal,
+    })
+  ).filter(isSourceTypeItem);
 
   const kept = new Set<string>();
   for (const { id, item, build } of planned) {

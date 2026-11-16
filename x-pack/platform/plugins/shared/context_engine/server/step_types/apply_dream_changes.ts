@@ -7,7 +7,9 @@
 
 import { createServerStepDefinition } from '@kbn/workflows-extensions/server';
 import { ExecutionError } from '@kbn/workflows/server';
+import { ENTITY_TYPE_PREFIX } from '../../common/dreaming';
 import { isSourceTypeItem } from '../../common/source_dreaming';
+import { findInstanceIdsByKey } from '../source_dreaming/key_lookup';
 import {
   applyDreamChangesStepCommonDefinition,
   dreamChangeSetSchema,
@@ -106,6 +108,24 @@ export const getApplyDreamChangesStepDefinition = ({
       }
 
       const memoryPermissions = new Map(memories.map(({ id, permissions }) => [id, permissions]));
+      // A new entity named after a key a source holds lands on that source's instance.
+      const instanceIdsByKey = await findInstanceIdsByKey({
+        esClient,
+        dest: aiIndex.dest,
+        wanted: changeSet.entities.flatMap(({ ref, type, title, delete: deleted }) =>
+          !deleted && !existing.has(ref) && type && title
+            ? [
+                {
+                  type: type.startsWith(ENTITY_TYPE_PREFIX)
+                    ? type.slice(ENTITY_TYPE_PREFIX.length)
+                    : type,
+                  key: title,
+                },
+              ]
+            : []
+        ),
+        abortSignal: context.abortSignal,
+      });
       const resolved = resolveChangeSet(changeSet, {
         executionId: stepContext.execution.id,
         vocabulary: vocabularyOf(aiIndex.dreaming),
@@ -116,6 +136,7 @@ export const getApplyDreamChangesStepDefinition = ({
         ),
         existing,
         memoryPermissions,
+        instanceIdsByKey,
       });
       const { operations, dropped } = await keepVerifiedPatterns(
         resolved.operations,

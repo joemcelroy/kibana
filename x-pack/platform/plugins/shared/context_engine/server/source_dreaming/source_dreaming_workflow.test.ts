@@ -20,6 +20,10 @@ import {
 } from '../../common/step_types/apply_source_changes';
 import { GET_DREAMING_STATUS_STEP_ID } from '../../common/step_types/get_dreaming_status';
 import {
+  MATERIALIZE_SOURCE_ENTITIES_STEP_ID,
+  materializeSourceEntitiesInputSchema,
+} from '../../common/step_types/materialize_source_entities';
+import {
   PROFILE_SOURCE_STEP_ID,
   profileSourceInputSchema,
   profileSourceOutputSchema,
@@ -110,6 +114,7 @@ describe('the source dreaming workflow', () => {
         PROFILE_SOURCE_STEP_ID,
         VALIDATE_SOURCE_BINDINGS_STEP_ID,
         APPLY_SOURCE_CHANGES_STEP_ID,
+        MATERIALIZE_SOURCE_ENTITIES_STEP_ID,
       ])
     );
   });
@@ -118,6 +123,7 @@ describe('the source dreaming workflow', () => {
     ['profile', profileSourceInputSchema],
     ['validate', validateSourceBindingsInputSchema],
     ['apply', applySourceChangesInputSchema],
+    ['materialize', materializeSourceEntitiesInputSchema],
   ] as const)('passes the %s step exactly the inputs its schema takes', (name, schema) => {
     expect(Object.keys(getStep(steps, name).with ?? {}).sort()).toEqual(
       Object.keys(schema.shape).sort()

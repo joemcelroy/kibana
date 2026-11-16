@@ -24,6 +24,7 @@ import { getReadTraceTranscriptsStepDefinition } from './read_trace_transcripts'
 import { getProfileSourceStepDefinition } from './profile_source';
 import { getValidateSourceBindingsStepDefinition } from './validate_source_bindings';
 import { getApplySourceChangesStepDefinition } from './apply_source_changes';
+import { getMaterializeSourceEntitiesStepDefinition } from './materialize_source_entities';
 
 /** Registers the KI, feedback analysis and dreaming workflow steps. */
 export const registerStepDefinitions = ({
@@ -50,4 +51,5 @@ export const registerStepDefinitions = ({
   workflowsExtensions.registerStepDefinition(getProfileSourceStepDefinition(deps));
   workflowsExtensions.registerStepDefinition(getValidateSourceBindingsStepDefinition(deps));
   workflowsExtensions.registerStepDefinition(getApplySourceChangesStepDefinition(deps));
+  workflowsExtensions.registerStepDefinition(getMaterializeSourceEntitiesStepDefinition(deps));
 };
