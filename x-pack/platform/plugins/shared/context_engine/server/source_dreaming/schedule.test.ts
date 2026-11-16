@@ -52,32 +52,25 @@ const aiIndex = (overrides: Partial<AiIndexItem> = {}): AiIndexItem => ({
 });
 
 describe('sourceIdOf', () => {
-  it('is a stable hash of the space, the AI index and the source', () => {
-    const id = sourceIdOf('support', SPACE, CUSTOMERS);
-    expect(id).toMatch(/^[0-9a-f]{16}$/);
-    expect(id).toBe(sourceIdOf('support', SPACE, { ...CUSTOMERS }));
-    expect(id).not.toBe(sourceIdOf('support', SPACE, ORDERS));
-    expect(id).not.toBe(sourceIdOf('sales', SPACE, CUSTOMERS));
-    expect(id).not.toBe(sourceIdOf('support', 'default', CUSTOMERS));
+  it('is a stable hash of the source type and value', () => {
+    expect(sourceIdOf(CUSTOMERS)).toMatch(/^[0-9a-f]{16}$/);
+    expect(sourceIdOf(CUSTOMERS)).toBe(sourceIdOf({ ...CUSTOMERS }));
+    expect(sourceIdOf(CUSTOMERS)).not.toBe(sourceIdOf(ORDERS));
   });
 });
 
 describe('dreamedSourcesOf', () => {
   it('binds the ES|QL sources of an AI index that dreams with entity types', () => {
-    expect([...dreamedSourcesOf(aiIndex(), SPACE).values()]).toEqual([CUSTOMERS, ORDERS]);
+    expect([...dreamedSourcesOf(aiIndex()).values()]).toEqual([CUSTOMERS, ORDERS]);
   });
 
   it('binds nothing with dreaming off, or without an entity type', () => {
+    expect(dreamedSourcesOf(aiIndex({ dreaming: { ...dreaming, enabled: false } })).size).toBe(0);
     expect(
-      dreamedSourcesOf(aiIndex({ dreaming: { ...dreaming, enabled: false } }), SPACE).size
+      dreamedSourcesOf(aiIndex({ dreaming: { enabled: true, facts: [{ type: 'preference' }] } }))
+        .size
     ).toBe(0);
-    expect(
-      dreamedSourcesOf(
-        aiIndex({ dreaming: { enabled: true, facts: [{ type: 'preference' }] } }),
-        SPACE
-      ).size
-    ).toBe(0);
-    expect(dreamedSourcesOf(undefined, SPACE).size).toBe(0);
+    expect(dreamedSourcesOf(undefined).size).toBe(0);
   });
 });
 
@@ -101,9 +94,9 @@ describe('createSourceDreamingScheduleService', () => {
       getScopedEsClient: async () => esClient,
     });
 
-  const suffixOf = (source: AiIndexSource) => `${suffix}-${sourceIdOf('support', SPACE, source)}`;
+  const suffixOf = (source: AiIndexSource) => `${suffix}-${sourceIdOf(source)}`;
   const workflowIdOf = (source: AiIndexSource) =>
-    sourceDreamingWorkflowIdFor('support', SPACE, sourceIdOf('support', SPACE, source));
+    sourceDreamingWorkflowIdFor('support', SPACE, sourceIdOf(source));
 
   beforeEach(() => {
     jest.mocked(removeSourceKis).mockClear();
@@ -124,11 +117,7 @@ describe('createSourceDreamingScheduleService', () => {
 
   it('names each workflow after its AI index, space and source', () => {
     expect(workflowIdOf(CUSTOMERS)).toBe(
-      `${CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID}-${suffix}-${sourceIdOf(
-        'support',
-        SPACE,
-        CUSTOMERS
-      )}`
+      `${CONTEXT_ENGINE_SOURCE_DREAMING_WORKFLOW_ID}-${suffix}-${sourceIdOf(CUSTOMERS)}`
     );
   });
 
@@ -142,7 +131,7 @@ describe('createSourceDreamingScheduleService', () => {
       values: expect.objectContaining({
         aiIndexId: 'support',
         intervalMinutes: 360,
-        sourceId: sourceIdOf('support', SPACE, CUSTOMERS),
+        sourceId: sourceIdOf(CUSTOMERS),
         sourceType: 'esql',
         sourceValue: 'FROM customers',
         entityTypes: [{ type: 'customer', attributes: ['tier'] }],
@@ -196,7 +185,7 @@ describe('createSourceDreamingScheduleService', () => {
         aiIndexId: 'support',
         dest: { type: 'index', value: 'ai-index-idx-support' },
         spaceId: SPACE,
-        sourceId: sourceIdOf('support', SPACE, ORDERS),
+        sourceId: sourceIdOf(ORDERS),
       })
     );
     expect(client.install).toHaveBeenCalledTimes(1);
